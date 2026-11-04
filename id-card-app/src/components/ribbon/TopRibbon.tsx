@@ -1,90 +1,745 @@
+import { useState, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@radix-ui/react-tabs';
-import { Save, FolderOpen, FilePlus, Download, Copy, Scissors, ClipboardPaste, Bold, Italic, Underline, AlignLeft, AlignCenter, AlignRight, Type, Square, Image as ImageIcon, QrCode } from 'lucide-react';
-import { useDesignStore } from '@/store/useDesignStore';
+import {
+  Save,
+  FolderOpen,
+  FilePlus,
+  Download,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  Bold,
+  Italic,
+  Underline,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Type,
+  Square,
+  Image as ImageIcon,
+  QrCode,
+  ArrowUp,
+  ArrowDown,
+  ChevronsUp,
+  ChevronsDown,
+  CopyCheck,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  ImagePlus,
+  Ruler,
+  Grid,
+  Trash2,
+  Shapes,
+  Circle,
+  SeparatorVertical,
+  Sparkles,
+} from 'lucide-react';
+import { useDesignStore, type TextNode } from '@/store/useDesignStore';
+import { renderCardToCanvas, downloadCanvasAsPng } from '@/services/cardRenderer';
+import { SymbolLibraryModal } from '../modals/SymbolLibraryModal';
+import { useEffect } from 'react';
 
 export function TopRibbon() {
-  const { setActiveTool, clearNodes } = useDesignStore();
+  const {
+    setActiveTool,
+    clearNodes,
+    nodes,
+    selectedNodeId,
+    updateNode,
+    duplicateNode,
+    bringForward,
+    sendBackward,
+    bringToFront,
+    sendToBack,
+    copyNode,
+    cutNode,
+    pasteNode,
+    addNode,
+    selectNode,
+    templateName,
+    setTemplateName,
+    saveTemplate,
+    exportToWidJson,
+    loadFromWid,
+    savedTemplates,
+    loadTemplate,
+    triggerFitCard,
+    triggerZoom,
+    showRulers,
+    showGuides,
+    guidelines,
+    toggleRulers,
+    toggleGuides,
+    clearGuidelines,
+  } = useDesignStore();
+
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [showOpenModal, setShowOpenModal] = useState(false);
+  const [showSymbolModal, setShowSymbolModal] = useState(false);
+  const [saveNameInput, setSaveNameInput] = useState(templateName);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleTriggerSymbol = () => setShowSymbolModal(true);
+    window.addEventListener('trigger-insert-symbol', handleTriggerSymbol);
+    return () => window.removeEventListener('trigger-insert-symbol', handleTriggerSymbol);
+  }, []);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const imageFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImageFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const dataUrl = evt.target?.result as string;
+      if (!dataUrl) return;
+
+      const tempImg = new window.Image();
+      tempImg.onload = () => {
+        const aspect = tempImg.naturalWidth / (tempImg.naturalHeight || 1);
+        const width = Math.min(100, Math.max(30, Math.round(tempImg.naturalWidth / 4)));
+        const height = Math.round(width / aspect);
+
+        const id = `img_${Date.now()}`;
+        addNode({
+          id,
+          type: 'image',
+          x: 20,
+          y: 20,
+          width,
+          height,
+          rotation: 0,
+          src: dataUrl,
+          fit: 'contain',
+          isPhotoPlaceholder: false,
+          isDynamic: false,
+        });
+        selectNode(id);
+        showStatus(`Imported image: ${file.name}`);
+      };
+      tempImg.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId);
+  const selectedTextNode = selectedNode?.type === 'text' ? (selectedNode as TextNode) : null;
+
+  const showStatus = (msg: string) => {
+    setStatusMessage(msg);
+    setTimeout(() => setStatusMessage(null), 3000);
+  };
+
+  const insertTitleWithWingLines = () => {
+    const cardPxWidth = 86 * 4; // 344
+    const centerY = 90;
+    const textWidth = 150;
+    const wingWidth = 45;
+    const wingHeight = 6;
+    const gap = 5;
+
+    const totalWidth = wingWidth + gap + textWidth + gap + wingWidth;
+    const startX = Math.max(10, Math.round((cardPxWidth - totalWidth) / 2));
+
+    const leftWingId = `icon_wing_l_${Date.now()}`;
+    const textId = `node_title_${Date.now()}`;
+    const rightWingId = `icon_wing_r_${Date.now()}`;
+
+    // 1. Left wing line (sharp on left, flat on right)
+    addNode({
+      id: leftWingId,
+      type: 'icon',
+      iconName: 'Left Sharp Wing Line',
+      svgPath: 'M 0 5 L 8 2.5 L 60 4 L 60 6 L 8 7.5 Z',
+      viewBoxWidth: 60,
+      viewBoxHeight: 10,
+      x: startX,
+      y: centerY + 6,
+      width: wingWidth,
+      height: wingHeight,
+      fill: '#14532d',
+      rotation: 0,
+      opacity: 1,
+    });
+
+    // 2. Center editable Text box
+    addNode({
+      id: textId,
+      type: 'text',
+      text: 'STUDENT IDENTITY CARD',
+      fontSize: 10,
+      fontFamily: 'Inter',
+      bold: true,
+      fill: '#14532d',
+      align: 'center',
+      x: startX + wingWidth + gap,
+      y: centerY,
+      width: textWidth,
+      height: 18,
+      rotation: 0,
+      opacity: 1,
+    });
+
+    // 3. Right wing line (flat on left, sharp on right)
+    addNode({
+      id: rightWingId,
+      type: 'icon',
+      iconName: 'Right Sharp Wing Line',
+      svgPath: 'M 0 4 L 52 2.5 L 60 5 L 52 7.5 L 0 6 Z',
+      viewBoxWidth: 60,
+      viewBoxHeight: 10,
+      x: startX + wingWidth + gap + textWidth + gap,
+      y: centerY + 6,
+      width: wingWidth,
+      height: wingHeight,
+      fill: '#14532d',
+      rotation: 0,
+      opacity: 1,
+    });
+
+    selectNode(textId);
+    showStatus('Inserted Title with Sharp Wing Lines! Double-click text to edit.');
+  };
+
+  // Handle Save
+  const handleSaveConfirm = () => {
+    const saved = saveTemplate(saveNameInput);
+    setShowSaveModal(false);
+    showStatus(`Template "${saved.name}" saved!`);
+  };
+
+  // Handle Export .wid file
+  const handleExportWid = async () => {
+    const jsonStr = exportToWidJson();
+    const filename = `${templateName.replace(/[^a-zA-Z0-9_-]/g, '_') || 'template'}.wid`;
+
+    if (typeof window !== 'undefined' && window.electronAPI) {
+      try {
+        const res = await window.electronAPI.showSaveDialog({
+          defaultPath: filename,
+          filters: [{ name: 'WhizPoint ID Layout (.wid)', extensions: ['wid'] }],
+        });
+        if (!res.canceled && res.filePath) {
+          await window.electronAPI.writeFile(res.filePath, jsonStr);
+          showStatus(`Exported to ${res.filePath}`);
+          return;
+        }
+      } catch (e) {
+        console.warn('Native save dialog failed, using fallback download', e);
+      }
+    }
+
+    // Browser fallback
+    const blob = new Blob([jsonStr], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    showStatus('Exported .wid file!');
+  };
+
+  // Handle Import .wid file
+  const handleOpenClick = () => {
+    setShowOpenModal(true);
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const content = evt.target?.result as string;
+      const success = loadFromWid(content);
+      if (success) {
+        showStatus('Template loaded from .wid file!');
+        setShowOpenModal(false);
+      } else {
+        alert('Invalid .wid template file');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // Handle Instant Sample Card Download
+  const handleExportCardPng = async () => {
+    try {
+      const canvas = await renderCardToCanvas(nodes, undefined, { hideGuides: true });
+      downloadCanvasAsPng(canvas, `${templateName || 'Card'}_CR80.png`);
+      showStatus('Downloaded CR80 ID Card PNG (300 DPI)!');
+    } catch (e) {
+      console.error(e);
+      alert('Failed to generate card image.');
+    }
+  };
+
+  // Text formatting
+  const handleFontChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    if (selectedTextNode) {
+      updateNode(selectedTextNode.id, { fontFamily: e.target.value });
+    }
+  };
+
+  const handleSizeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    if (selectedTextNode) {
+      updateNode(selectedTextNode.id, { fontSize: Number(e.target.value) });
+    }
+  };
+
+  const handleAlignChange = (align: 'left' | 'center' | 'right') => {
+    if (selectedTextNode) {
+      updateNode(selectedTextNode.id, { align });
+    }
+  };
 
   return (
-    <div className="h-32 bg-slate-800 border-b border-slate-700 flex flex-col flex-shrink-0">
+    <div className="h-32 bg-white border-b border-slate-200 flex flex-col flex-shrink-0 relative shadow-sm">
+      <input
+        type="file"
+        ref={fileInputRef}
+        accept=".wid,.json"
+        className="hidden"
+        onChange={handleFileInputChange}
+      />
+      <input
+        type="file"
+        ref={imageFileInputRef}
+        accept="image/png,image/jpeg,image/jpg,image/webp,image/svg+xml"
+        className="hidden"
+        onChange={handleImageFileInputChange}
+      />
+
+      {statusMessage && (
+        <div className="absolute top-2 right-4 z-50 bg-blue-600 text-white text-xs px-3.5 py-1.5 rounded-full shadow-lg font-medium animate-fade-in">
+          {statusMessage}
+        </div>
+      )}
+
       <Tabs defaultValue="home" className="w-full flex flex-col h-full">
-        <TabsList className="flex bg-slate-900 border-b border-slate-700 px-2 pt-2 gap-1">
-          <TabsTrigger value="file" className="px-4 py-1.5 rounded-t-lg text-sm text-slate-400 data-[state=active]:bg-slate-800 data-[state=active]:text-slate-100 data-[state=active]:border-t data-[state=active]:border-x data-[state=active]:border-slate-700">File</TabsTrigger>
-          <TabsTrigger value="home" className="px-4 py-1.5 rounded-t-lg text-sm text-slate-400 data-[state=active]:bg-slate-800 data-[state=active]:text-slate-100 data-[state=active]:border-t data-[state=active]:border-x data-[state=active]:border-slate-700">Home</TabsTrigger>
-          <TabsTrigger value="insert" className="px-4 py-1.5 rounded-t-lg text-sm text-slate-400 data-[state=active]:bg-slate-800 data-[state=active]:text-slate-100 data-[state=active]:border-t data-[state=active]:border-x data-[state=active]:border-slate-700">Insert</TabsTrigger>
-          <TabsTrigger value="arrange" className="px-4 py-1.5 rounded-t-lg text-sm text-slate-400 data-[state=active]:bg-slate-800 data-[state=active]:text-slate-100 data-[state=active]:border-t data-[state=active]:border-x data-[state=active]:border-slate-700">Arrange</TabsTrigger>
-          <TabsTrigger value="view" className="px-4 py-1.5 rounded-t-lg text-sm text-slate-400 data-[state=active]:bg-slate-800 data-[state=active]:text-slate-100 data-[state=active]:border-t data-[state=active]:border-x data-[state=active]:border-slate-700">View</TabsTrigger>
+        <TabsList className="flex bg-slate-100/70 border-b border-slate-200 px-2 pt-1.5 gap-1 items-center">
+          <TabsTrigger
+            value="file"
+            className="px-4 py-1 rounded-t-md text-xs font-medium text-slate-600 transition-colors data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-sm data-[state=active]:border-t-2 data-[state=active]:border-t-blue-600 data-[state=active]:border-x data-[state=active]:border-slate-200 data-[state=active]:font-semibold"
+          >
+            File
+          </TabsTrigger>
+          <TabsTrigger
+            value="home"
+            className="px-4 py-1 rounded-t-md text-xs font-medium text-slate-600 transition-colors data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-sm data-[state=active]:border-t-2 data-[state=active]:border-t-blue-600 data-[state=active]:border-x data-[state=active]:border-slate-200 data-[state=active]:font-semibold"
+          >
+            Home
+          </TabsTrigger>
+          <TabsTrigger
+            value="insert"
+            className="px-4 py-1 rounded-t-md text-xs font-medium text-slate-600 transition-colors data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-sm data-[state=active]:border-t-2 data-[state=active]:border-t-blue-600 data-[state=active]:border-x data-[state=active]:border-slate-200 data-[state=active]:font-semibold"
+          >
+            Insert
+          </TabsTrigger>
+          <TabsTrigger
+            value="arrange"
+            className="px-4 py-1 rounded-t-md text-xs font-medium text-slate-600 transition-colors data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-sm data-[state=active]:border-t-2 data-[state=active]:border-t-blue-600 data-[state=active]:border-x data-[state=active]:border-slate-200 data-[state=active]:font-semibold"
+          >
+            Arrange
+          </TabsTrigger>
+          <TabsTrigger
+            value="view"
+            className="px-4 py-1 rounded-t-md text-xs font-medium text-slate-600 transition-colors data-[state=active]:bg-white data-[state=active]:text-blue-600 data-[state=active]:shadow-sm data-[state=active]:border-t-2 data-[state=active]:border-t-blue-600 data-[state=active]:border-x data-[state=active]:border-slate-200 data-[state=active]:font-semibold"
+          >
+            View
+          </TabsTrigger>
+
+          <div className="ml-auto pr-4 flex items-center gap-2 text-xs text-slate-500">
+            <span className="text-slate-400">Template:</span>
+            <span className="font-semibold text-slate-700 bg-slate-200/60 px-2 py-0.5 rounded border border-slate-200">{templateName}</span>
+          </div>
         </TabsList>
 
-        <div className="flex-1 px-4 py-2 bg-slate-800">
+        <div className="flex-1 px-4 py-2 bg-white">
+          {/* File Tab */}
           <TabsContent value="file" className="flex h-full items-center gap-4 outline-none">
             <RibbonGroup title="Project">
-              <RibbonButton icon={<FilePlus size={20} />} label="New" onClick={clearNodes} />
-              <RibbonButton icon={<FolderOpen size={20} />} label="Open" />
-              <RibbonButton icon={<Save size={20} />} label="Save" />
+              <RibbonButton
+                icon={<FilePlus size={20} />}
+                label="New"
+                onClick={() => {
+                  if (confirm('Clear current design?')) {
+                    clearNodes();
+                    setTemplateName('Untitled Template');
+                    showStatus('New blank template created');
+                  }
+                }}
+              />
+              <RibbonButton icon={<FolderOpen size={20} />} label="Open" onClick={handleOpenClick} />
+              <RibbonButton
+                icon={<Save size={20} />}
+                label="Save"
+                onClick={() => {
+                  setSaveNameInput(templateName);
+                  setShowSaveModal(true);
+                }}
+              />
+            </RibbonGroup>
+            <RibbonDivider />
+            <RibbonGroup title="Layout Sharing">
+              <RibbonButton icon={<Download size={20} />} label="Export .wid" onClick={handleExportWid} />
+              <RibbonButton
+                icon={<FolderOpen size={20} />}
+                label="Import .wid"
+                onClick={() => fileInputRef.current?.click()}
+              />
             </RibbonGroup>
             <RibbonDivider />
             <RibbonGroup title="Export">
-              <RibbonButton icon={<Download size={20} />} label="Export PDF" />
+              <RibbonButton
+                icon={<Download size={20} />}
+                label="Sample PNG"
+                onClick={handleExportCardPng}
+              />
             </RibbonGroup>
           </TabsContent>
 
+          {/* Home Tab */}
           <TabsContent value="home" className="flex h-full items-center gap-4 outline-none">
             <RibbonGroup title="Clipboard">
               <div className="flex flex-col gap-1 mr-2">
-                <RibbonSmallButton icon={<Copy size={14} />} label="Copy" />
-                <RibbonSmallButton icon={<Scissors size={14} />} label="Cut" />
+                <RibbonSmallButton
+                  icon={<Copy size={13} />}
+                  label="Copy"
+                  disabled={!selectedNodeId}
+                  onClick={() => selectedNodeId && copyNode(selectedNodeId)}
+                />
+                <RibbonSmallButton
+                  icon={<Scissors size={13} />}
+                  label="Cut"
+                  disabled={!selectedNodeId}
+                  onClick={() => selectedNodeId && cutNode(selectedNodeId)}
+                />
               </div>
-              <RibbonButton icon={<ClipboardPaste size={20} />} label="Paste" />
+              <RibbonButton icon={<ClipboardPaste size={20} />} label="Paste" onClick={() => pasteNode()} />
             </RibbonGroup>
             <RibbonDivider />
             <RibbonGroup title="Font">
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-1">
-                  <select className="bg-slate-900 border border-slate-700 rounded text-xs px-2 py-1 text-slate-200 outline-none w-32">
-                    <option>Inter</option>
-                    <option>Arial</option>
-                    <option>Helvetica</option>
+                  <select
+                    value={selectedTextNode?.fontFamily || 'Inter'}
+                    disabled={!selectedTextNode}
+                    onChange={handleFontChange}
+                    className="bg-slate-50 border border-slate-200 rounded text-xs px-2 py-1 text-slate-800 outline-none w-32 disabled:opacity-50 hover:border-slate-300 focus:border-blue-500 shadow-sm"
+                  >
+                    <option value="Inter">Inter</option>
+                    <option value="Arial">Arial</option>
+                    <option value="Helvetica">Helvetica</option>
+                    <option value="Georgia">Georgia</option>
+                    <option value="Times New Roman">Times New Roman</option>
+                    <option value="Courier New">Courier New</option>
+                    <option value="Verdana">Verdana</option>
                   </select>
-                  <select className="bg-slate-900 border border-slate-700 rounded text-xs px-2 py-1 text-slate-200 outline-none w-16">
-                    <option>12</option>
-                    <option>14</option>
-                    <option>16</option>
+                  <select
+                    value={selectedTextNode?.fontSize || 16}
+                    disabled={!selectedTextNode}
+                    onChange={handleSizeChange}
+                    className="bg-slate-50 border border-slate-200 rounded text-xs px-2 py-1 text-slate-800 outline-none w-16 disabled:opacity-50 hover:border-slate-300 focus:border-blue-500 shadow-sm"
+                  >
+                    {[10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div className="flex items-center gap-1">
-                  <RibbonSmallIconButton icon={<Bold size={14} />} />
-                  <RibbonSmallIconButton icon={<Italic size={14} />} />
-                  <RibbonSmallIconButton icon={<Underline size={14} />} />
+                  <RibbonSmallIconButton
+                    icon={<Bold size={13} />}
+                    disabled={!selectedTextNode}
+                    active={Boolean(selectedTextNode?.bold)}
+                    onClick={() =>
+                      selectedTextNode &&
+                      updateNode(selectedTextNode.id, { bold: !selectedTextNode.bold })
+                    }
+                  />
+                  <RibbonSmallIconButton
+                    icon={<Italic size={13} />}
+                    disabled={!selectedTextNode}
+                    active={Boolean(selectedTextNode?.italic)}
+                    onClick={() =>
+                      selectedTextNode &&
+                      updateNode(selectedTextNode.id, { italic: !selectedTextNode.italic })
+                    }
+                  />
+                  <RibbonSmallIconButton
+                    icon={<Underline size={13} />}
+                    disabled={!selectedTextNode}
+                    active={Boolean(selectedTextNode?.underline)}
+                    onClick={() =>
+                      selectedTextNode &&
+                      updateNode(selectedTextNode.id, { underline: !selectedTextNode.underline })
+                    }
+                  />
                 </div>
               </div>
             </RibbonGroup>
             <RibbonDivider />
             <RibbonGroup title="Alignment">
               <div className="flex items-center gap-1">
-                <RibbonSmallIconButton icon={<AlignLeft size={14} />} />
-                <RibbonSmallIconButton icon={<AlignCenter size={14} />} />
-                <RibbonSmallIconButton icon={<AlignRight size={14} />} />
+                <RibbonSmallIconButton
+                  icon={<AlignLeft size={13} />}
+                  disabled={!selectedTextNode}
+                  active={selectedTextNode?.align === 'left' || !selectedTextNode?.align}
+                  onClick={() => handleAlignChange('left')}
+                />
+                <RibbonSmallIconButton
+                  icon={<AlignCenter size={13} />}
+                  disabled={!selectedTextNode}
+                  active={selectedTextNode?.align === 'center'}
+                  onClick={() => handleAlignChange('center')}
+                />
+                <RibbonSmallIconButton
+                  icon={<AlignRight size={13} />}
+                  disabled={!selectedTextNode}
+                  active={selectedTextNode?.align === 'right'}
+                  onClick={() => handleAlignChange('right')}
+                />
               </div>
             </RibbonGroup>
           </TabsContent>
 
+          {/* Insert Tab */}
           <TabsContent value="insert" className="flex h-full items-center gap-4 outline-none">
-             <RibbonGroup title="Elements">
+            <RibbonGroup title="Images & Graphics">
+              <RibbonButton
+                icon={<ImagePlus size={20} className="text-blue-600" />}
+                label="Import Image"
+                onClick={() => imageFileInputRef.current?.click()}
+              />
+              <RibbonButton
+                icon={<ImageIcon size={20} className="text-amber-600" />}
+                label="Photo Frame"
+                onClick={() => setActiveTool('photo')}
+              />
+            </RibbonGroup>
+            <RibbonDivider />
+            <RibbonGroup title="Vector Elements">
+              <RibbonButton
+                icon={<Shapes size={20} className="text-emerald-600" />}
+                label="Insert Symbol"
+                onClick={() => setShowSymbolModal(true)}
+              />
               <RibbonButton icon={<Type size={20} />} label="Text Box" onClick={() => setActiveTool('text')} />
-              <RibbonButton icon={<ImageIcon size={20} />} label="Photo" onClick={() => setActiveTool('photo')} />
-              <RibbonButton icon={<Square size={20} />} label="Shape" onClick={() => setActiveTool('shape')} />
+              <RibbonButton icon={<Square size={20} />} label="Rectangle" onClick={() => setActiveTool('shape')} />
+              <RibbonButton icon={<Circle size={20} />} label="Circle / Oval" onClick={() => setActiveTool('circle')} />
+              <RibbonButton
+                icon={<SeparatorVertical size={20} />}
+                label="Divider (|)"
+                onClick={() => setActiveTool('vertical_line')}
+              />
+              <RibbonButton
+                icon={<Sparkles size={20} className="text-amber-500" />}
+                label="Wing Header"
+                onClick={insertTitleWithWingLines}
+              />
               <RibbonButton icon={<QrCode size={20} />} label="Barcode" onClick={() => setActiveTool('barcode')} />
             </RibbonGroup>
           </TabsContent>
+
+          {/* Arrange Tab */}
           <TabsContent value="arrange" className="flex h-full items-center gap-4 outline-none">
-            <div className="text-sm text-slate-400">Arrange tools coming soon</div>
+            <RibbonGroup title="Z-Order">
+              <div className="flex items-center gap-1">
+                <RibbonSmallButton
+                  icon={<ArrowUp size={14} />}
+                  label="Forward"
+                  disabled={!selectedNodeId}
+                  onClick={() => selectedNodeId && bringForward(selectedNodeId)}
+                />
+                <RibbonSmallButton
+                  icon={<ArrowDown size={14} />}
+                  label="Backward"
+                  disabled={!selectedNodeId}
+                  onClick={() => selectedNodeId && sendBackward(selectedNodeId)}
+                />
+              </div>
+              <div className="flex items-center gap-1">
+                <RibbonSmallButton
+                  icon={<ChevronsUp size={14} />}
+                  label="To Front"
+                  disabled={!selectedNodeId}
+                  onClick={() => selectedNodeId && bringToFront(selectedNodeId)}
+                />
+                <RibbonSmallButton
+                  icon={<ChevronsDown size={14} />}
+                  label="To Back"
+                  disabled={!selectedNodeId}
+                  onClick={() => selectedNodeId && sendToBack(selectedNodeId)}
+                />
+              </div>
+            </RibbonGroup>
+            <RibbonDivider />
+            <RibbonGroup title="Actions">
+              <RibbonButton
+                icon={<CopyCheck size={20} />}
+                label="Duplicate"
+                disabled={!selectedNodeId}
+                onClick={() => selectedNodeId && duplicateNode(selectedNodeId)}
+              />
+            </RibbonGroup>
           </TabsContent>
+
+          {/* View Tab */}
           <TabsContent value="view" className="flex h-full items-center gap-4 outline-none">
-            <div className="text-sm text-slate-400">View tools coming soon</div>
+            <RibbonGroup title="Zoom & Pan">
+              <RibbonButton
+                icon={<Maximize2 size={20} />}
+                label="Fit Card"
+                onClick={() => {
+                  triggerFitCard();
+                  showStatus('Centered and fitted card');
+                }}
+              />
+              <div className="flex flex-col gap-1">
+                <RibbonSmallButton
+                  icon={<ZoomIn size={14} />}
+                  label="Zoom In"
+                  onClick={() => triggerZoom('in')}
+                />
+                <RibbonSmallButton
+                  icon={<ZoomOut size={14} />}
+                  label="Zoom Out"
+                  onClick={() => triggerZoom('out')}
+                />
+              </div>
+            </RibbonGroup>
+            <RibbonDivider />
+            <RibbonGroup title="Guides & Rulers">
+              <RibbonButton
+                icon={<Ruler size={20} className={showRulers ? 'text-blue-600' : 'text-slate-400'} />}
+                label={showRulers ? 'Hide Rulers' : 'Show Rulers'}
+                onClick={toggleRulers}
+              />
+              <RibbonButton
+                icon={<Grid size={20} className={showGuides ? 'text-blue-600' : 'text-slate-400'} />}
+                label={showGuides ? 'Hide Guides' : 'Show Guides'}
+                onClick={toggleGuides}
+              />
+              <RibbonButton
+                icon={<Trash2 size={20} className="text-slate-500" />}
+                label="Clear Guides"
+                disabled={guidelines.length === 0}
+                onClick={() => {
+                  if (confirm('Clear all guidelines from this card layout?')) {
+                    clearGuidelines();
+                    showStatus('All guidelines removed');
+                  }
+                }}
+              />
+            </RibbonGroup>
           </TabsContent>
         </div>
       </Tabs>
+
+      {/* Save Template Modal */}
+      {showSaveModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 w-full max-w-md shadow-2xl">
+            <h3 className="text-base font-semibold text-slate-900 mb-2">Save Layout Template</h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Enter a name for this ID card template to save it to your local library.
+            </p>
+            <input
+              type="text"
+              value={saveNameInput}
+              onChange={(e) => setSaveNameInput(e.target.value)}
+              placeholder="e.g., Student ID Portrait 2026"
+              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-500 mb-4"
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowSaveModal(false)}
+                className="px-4 py-2 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveConfirm}
+                className="px-4 py-2 rounded-lg text-xs bg-blue-600 hover:bg-blue-700 text-white font-medium shadow-sm"
+              >
+                Save Layout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Open Template Modal */}
+      {showOpenModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 w-full max-w-lg shadow-2xl">
+            <h3 className="text-base font-semibold text-slate-900 mb-2">Select Template</h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Choose an existing saved template or import a .wid file from disk.
+            </p>
+
+            <div className="max-h-60 overflow-y-auto space-y-2 mb-4">
+              {savedTemplates.length === 0 ? (
+                <div className="text-xs text-slate-400 text-center py-6 border border-dashed border-slate-200 rounded-lg">
+                  No saved templates found.
+                </div>
+              ) : (
+                savedTemplates.map((t) => (
+                  <div
+                    key={t.id}
+                    onClick={() => {
+                      loadTemplate(t.id);
+                      setShowOpenModal(false);
+                      showStatus(`Loaded template "${t.name}"`);
+                    }}
+                    className="p-3 bg-slate-50 hover:bg-blue-50/50 border border-slate-200 rounded-lg cursor-pointer flex justify-between items-center text-xs transition-colors"
+                  >
+                    <div>
+                      <div className="font-semibold text-slate-800">{t.name}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {t.nodes.length} elements • Updated {new Date(t.updatedAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <span className="text-blue-600 font-medium">Load</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-between items-center">
+              <button
+                onClick={() => {
+                  fileInputRef.current?.click();
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
+              >
+                Browse .wid File...
+              </button>
+              <button
+                onClick={() => setShowOpenModal(false)}
+                className="px-4 py-2 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Symbol & Icon Library Modal */}
+      <SymbolLibraryModal
+        isOpen={showSymbolModal}
+        onClose={() => setShowSymbolModal(false)}
+      />
     </div>
   );
 }
@@ -93,36 +748,82 @@ function RibbonGroup({ title, children }: { title: string; children: React.React
   return (
     <div className="flex flex-col items-center h-full justify-between pb-1">
       <div className="flex items-center h-full gap-1">{children}</div>
-      <span className="text-[10px] text-slate-500 uppercase tracking-wider">{title}</span>
+      <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">{title}</span>
     </div>
   );
 }
 
 function RibbonDivider() {
-  return <div className="w-px h-12 bg-slate-700 mx-2" />;
+  return <div className="w-px h-12 bg-slate-200 mx-2" />;
 }
 
-function RibbonButton({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick?: () => void }) {
+function RibbonButton({
+  icon,
+  label,
+  onClick,
+  disabled,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
   return (
-    <button onClick={onClick} className="flex flex-col items-center justify-center p-2 rounded hover:bg-slate-700 text-slate-300 hover:text-slate-100 transition-colors w-16 h-14 gap-1">
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className="flex flex-col items-center justify-center p-2 rounded-lg hover:bg-slate-100 text-slate-700 hover:text-blue-600 transition-colors w-16 h-14 gap-1 disabled:opacity-40 disabled:hover:bg-transparent"
+    >
       {icon}
       <span className="text-[10px] whitespace-nowrap">{label}</span>
     </button>
   );
 }
 
-function RibbonSmallButton({ icon, label }: { icon: React.ReactNode; label: string }) {
+function RibbonSmallButton({
+  icon,
+  label,
+  onClick,
+  disabled,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+}) {
   return (
-    <button className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-slate-700 text-slate-300 hover:text-slate-100 transition-colors text-xs">
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-slate-100 text-slate-700 hover:text-blue-600 transition-colors text-xs disabled:opacity-40 disabled:hover:bg-transparent"
+    >
       {icon}
       <span>{label}</span>
     </button>
   );
 }
 
-function RibbonSmallIconButton({ icon }: { icon: React.ReactNode }) {
+function RibbonSmallIconButton({
+  icon,
+  onClick,
+  disabled,
+  active,
+}: {
+  icon: React.ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  active?: boolean;
+}) {
   return (
-    <button className="p-1 rounded hover:bg-slate-700 text-slate-300 hover:text-slate-100 transition-colors">
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`p-1 rounded transition-colors ${
+        active
+          ? 'bg-blue-50 text-blue-600 border border-blue-200 shadow-sm'
+          : 'hover:bg-slate-100 text-slate-600 hover:text-slate-900'
+      } disabled:opacity-40 disabled:hover:bg-transparent`}
+    >
       {icon}
     </button>
   );

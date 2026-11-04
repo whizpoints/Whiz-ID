@@ -8,7 +8,7 @@ function App() {
   const [activeViewport, setActiveViewport] = useState<Viewport>('studio');
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-900 text-slate-200">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 text-slate-800 antialiased font-sans select-none">
       <FramelessBar />
       <AppLayout activeViewport={activeViewport} setActiveViewport={setActiveViewport} />
     </div>

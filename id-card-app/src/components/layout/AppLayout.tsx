@@ -18,30 +18,46 @@ interface AppLayoutProps {
 
 export function AppLayout({ activeViewport, setActiveViewport }: AppLayoutProps) {
   return (
-    <div className="flex h-full w-full overflow-hidden">
+    <div className="flex h-full w-full overflow-hidden bg-slate-50">
       {/* Sidebar Navigation */}
-      <div className="w-16 h-full bg-slate-800 border-r border-slate-700 flex flex-col items-center py-4 gap-4 flex-shrink-0 z-20">
+      <div className="w-16 h-full bg-white border-r border-slate-200 shadow-sm flex flex-col items-center py-3 gap-3 flex-shrink-0 z-20">
+        <div
+          className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center p-1.5 shadow-xs mb-1 group cursor-default"
+          title="WhizPoint ID"
+        >
+          <img
+            src="/logo.png"
+            alt="WhizPoint ID"
+            className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+            onError={(e) => {
+              const target = e.currentTarget;
+              if (!target.src.endsWith('favicon.ico')) {
+                target.src = '/favicon.ico';
+              }
+            }}
+          />
+        </div>
         <NavButton
-          icon={<Monitor size={24} />}
+          icon={<Monitor size={22} />}
           active={activeViewport === 'studio'}
           onClick={() => setActiveViewport('studio')}
           title="Template Studio"
         />
         <NavButton
-          icon={<TableProperties size={24} />}
+          icon={<TableProperties size={22} />}
           active={activeViewport === 'data'}
           onClick={() => setActiveViewport('data')}
           title="Data & Media"
         />
         <NavButton
-          icon={<Printer size={24} />}
+          icon={<Printer size={22} />}
           active={activeViewport === 'spooler'}
           onClick={() => setActiveViewport('spooler')}
           title="Print Spooler"
         />
         <div className="flex-1" />
         <NavButton
-          icon={<Settings size={24} />}
+          icon={<Settings size={22} />}
           active={activeViewport === 'settings'}
           onClick={() => setActiveViewport('settings')}
           title="Settings"
@@ -49,7 +65,7 @@ export function AppLayout({ activeViewport, setActiveViewport }: AppLayoutProps)
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 h-full relative overflow-hidden bg-slate-900">
+      <div className="flex-1 h-full relative overflow-hidden bg-slate-50">
         {/* We use standard mounting conditionally to prevent crazy re-render loops in hidden tabs during startup */}
         {activeViewport === 'studio' && (
           <div className="absolute inset-0 z-10"><TemplateStudio /></div>
@@ -81,12 +97,14 @@ function NavButton({ icon, active, onClick, title }: NavButtonProps) {
       title={title}
       onClick={onClick}
       className={cn(
-        "p-3 rounded-xl transition-all duration-200 relative group",
-        active ? "bg-blue-500/20 text-blue-500" : "text-slate-400 hover:text-slate-100 hover:bg-slate-700/50"
+        "p-2.5 rounded-xl transition-all duration-200 relative group flex items-center justify-center",
+        active
+          ? "bg-blue-50 text-blue-600 shadow-sm border border-blue-100"
+          : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
       )}
     >
       {active && (
-        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-blue-500 rounded-r-md" />
+        <span className="absolute -left-1 top-1/2 -translate-y-1/2 w-1.5 h-6 bg-blue-600 rounded-r-md" />
       )}
       {icon}
     </button>
