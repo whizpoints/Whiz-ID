@@ -745,8 +745,42 @@ export const ID_SYMBOLS: IdSymbol[] = [
 ];
 
 const CUSTOM_SYMBOLS_STORAGE_KEY = 'whiz_custom_id_symbols';
+let cachedDiskSymbols: IdSymbol[] | null = null;
+
+export async function hydrateCustomSymbolsFromDisk(): Promise<IdSymbol[]> {
+  if (typeof window !== 'undefined' && window.electronAPI?.storageReadJson) {
+    try {
+      const raw = await window.electronAPI.storageReadJson(CUSTOM_SYMBOLS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as IdSymbol[];
+        if (Array.isArray(parsed)) {
+          cachedDiskSymbols = parsed;
+          try {
+            localStorage.setItem(CUSTOM_SYMBOLS_STORAGE_KEY, raw);
+          } catch {
+            // ignore
+          }
+          return parsed;
+        }
+      } else {
+        // Migrate existing localStorage custom symbols to C:\ProgramData\whizid
+        const legacy = localStorage.getItem(CUSTOM_SYMBOLS_STORAGE_KEY);
+        if (legacy) {
+          await window.electronAPI.storageWriteJson?.(CUSTOM_SYMBOLS_STORAGE_KEY, legacy);
+          const parsed = JSON.parse(legacy) as IdSymbol[];
+          cachedDiskSymbols = Array.isArray(parsed) ? parsed : [];
+          return cachedDiskSymbols;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return getCustomSymbols();
+}
 
 export function getCustomSymbols(): IdSymbol[] {
+  if (cachedDiskSymbols) return cachedDiskSymbols;
   try {
     const raw = localStorage.getItem(CUSTOM_SYMBOLS_STORAGE_KEY);
     return raw ? JSON.parse(raw) : [];
@@ -760,7 +794,12 @@ export function saveCustomSymbol(symbol: IdSymbol): void {
   try {
     const existing = getCustomSymbols();
     const updated = [symbol, ...existing.filter((s) => s.id !== symbol.id)];
-    localStorage.setItem(CUSTOM_SYMBOLS_STORAGE_KEY, JSON.stringify(updated));
+    cachedDiskSymbols = updated;
+    const json = JSON.stringify(updated);
+    localStorage.setItem(CUSTOM_SYMBOLS_STORAGE_KEY, json);
+    if (typeof window !== 'undefined' && window.electronAPI?.storageWriteJson) {
+      void window.electronAPI.storageWriteJson(CUSTOM_SYMBOLS_STORAGE_KEY, json);
+    }
   } catch (e) {
     console.error('Failed to save custom symbol to storage:', e);
   }
@@ -770,7 +809,12 @@ export function deleteCustomSymbol(id: string): void {
   try {
     const existing = getCustomSymbols();
     const updated = existing.filter((s) => s.id !== id);
-    localStorage.setItem(CUSTOM_SYMBOLS_STORAGE_KEY, JSON.stringify(updated));
+    cachedDiskSymbols = updated;
+    const json = JSON.stringify(updated);
+    localStorage.setItem(CUSTOM_SYMBOLS_STORAGE_KEY, json);
+    if (typeof window !== 'undefined' && window.electronAPI?.storageWriteJson) {
+      void window.electronAPI.storageWriteJson(CUSTOM_SYMBOLS_STORAGE_KEY, json);
+    }
   } catch (e) {
     console.error('Failed to delete custom symbol:', e);
   }

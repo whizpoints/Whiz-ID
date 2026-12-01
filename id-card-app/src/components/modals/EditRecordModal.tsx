@@ -1,7 +1,12 @@
 import { useState, useRef, useEffect } from 'react';
 import type { StudentRecord } from '@/services/cardRenderer';
-import { calculateIdCardCrop, detectFaceRegion, type BoundingBox } from '@/services/smartPhotoService';
-import { ZoomIn, Move, Upload, Check, X } from 'lucide-react';
+import {
+  calculateIdCardCrop,
+  detectFaceRegion,
+  replaceStudioBackdropOffline,
+  type BoundingBox,
+} from '@/services/smartPhotoService';
+import { ZoomIn, Move, Upload, Check, X, Wand2 } from 'lucide-react';
 
 interface EditRecordModalProps {
   record: StudentRecord;
@@ -28,11 +33,27 @@ export function EditRecordModal({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [loadedImg, setLoadedImg] = useState<HTMLImageElement | null>(null);
   const [faceBox, setFaceBox] = useState<BoundingBox | null>(null);
+  const [isProcessingBg, setIsProcessingBg] = useState(false);
+
+  const handleReplaceBackdrop = async (colorHex: string) => {
+    if (!photoSrc || isProcessingBg) return;
+    setIsProcessingBg(true);
+    try {
+      const updated = await replaceStudioBackdropOffline(photoSrc, colorHex);
+      setPhotoSrc(updated);
+    } catch (err) {
+      console.warn('Backdrop replacement failed:', err);
+    } finally {
+      setIsProcessingBg(false);
+    }
+  };
 
   useEffect(() => {
     let isCurrent = true;
     if (!photoSrc) {
-      setFaceBox(null);
+      Promise.resolve().then(() => {
+        if (isCurrent) setFaceBox(null);
+      });
       return () => {
         isCurrent = false;
       };
@@ -187,7 +208,7 @@ export function EditRecordModal({
             </div>
 
             {/* Photo Action Buttons */}
-            <div className="flex justify-center">
+            <div className="flex flex-wrap justify-center gap-1.5">
               <input
                 type="file"
                 ref={fileInputRef}
@@ -198,10 +219,32 @@ export function EditRecordModal({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition-colors border border-slate-200 shadow-xs"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition-colors border border-slate-200 shadow-xs"
               >
-                <Upload size={14} /> Replace Photo
+                <Upload size={13} /> Replace Photo
               </button>
+              {photoSrc && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isProcessingBg}
+                    onClick={() => handleReplaceBackdrop('#ffffff')}
+                    title="Offline studio white backdrop cleanup"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition-colors border border-slate-200 shadow-xs disabled:opacity-50"
+                  >
+                    <Wand2 size={12} className="text-blue-600" /> White BG
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isProcessingBg}
+                    onClick={() => handleReplaceBackdrop('#93b4f0')}
+                    title="Offline passport blue backdrop cleanup"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold transition-colors border border-blue-200 shadow-xs disabled:opacity-50"
+                  >
+                    <Wand2 size={12} /> Blue BG
+                  </button>
+                </>
+              )}
             </div>
 
             {/* Adjustment Sliders */}

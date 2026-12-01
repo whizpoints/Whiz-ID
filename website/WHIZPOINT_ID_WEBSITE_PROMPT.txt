@@ -1,0 +1,625 @@
+================================================================================
+MASTER BUILD PROMPT: WHIZPOINT ID — PRODUCTION WEBSITE, CUSTOMER PORTAL,
+WHIZPOINT CHECKOUT BILLING & UNIQUE DOWNLOAD DISTRIBUTION PLATFORM
+Target Workspace Directory: /website (Next.js App Router + TypeScript)
+================================================================================
+
+ROLE & PRODUCT CONTEXT
+----------------------
+Act as a Principal UI/UX Designer and Senior Full-Stack Systems Engineer. Build
+the production website, customer licensing portal, technical documentation hub,
+and admin release/distribution console inside the `/website` directory for
+**WhizPoint ID** (Desktop Edition v1.4.6), a commercial Windows desktop ID card
+production suite built for print bureaus, schools, colleges, corporates, and
+security offices.
+
+Do NOT build a generic AI SaaS brochure site. Build a grounded, high-utility,
+authentic desktop software product site inspired by industrial print tools,
+technical CAD/design software sites (like CorelDRAW, Affinity, JetBrains,
+Linear/Stripe documentation clarity, and precision hardware utilities).
+
+================================================================================
+1. STRICT UI/UX DESIGN DIRECTION (HUMAN-DESIGNED, ZERO AI PATTERNS)
+================================================================================
+Follow these visual and architectural rules without exception:
+
+1. Avoid AI Clichés Strictly:
+   - NO purple/indigo/pink glowing dark-mode hero blobs, glassmorphism cards,
+     animated floating geometric shapes, or aurora gradients.
+   - NO `rounded-3xl` / pill-shaped mega cards everywhere. Use crisp architectural
+     radii: `rounded-sm` (2px) or `rounded` (4px–6px) for containers, tables,
+     inputs, and buttons (`rounded-md` max 6px).
+   - NO repetitive 3-column "icon-in-a-colored-circle + bold heading + 2-line blurb"
+     SaaS grids.
+   - NO oversized display headlines (keep hero H1 compact and authoritative,
+     around 36px–48px desktop, tight leading, crisp hierarchy).
+   - NO decorative icons next to every single heading or list item; only use
+     subtle 16px Lucide icons where they aid scannability (status badges,
+     download actions, file indicators, navigation).
+   - NO excessive vertical padding/whitespace. Maintain disciplined, natural
+     proportions (`py-12` to `py-16` max per section), hairline 1px borders
+     (`#E2E8F0` / `#CBD5E1`), and high information density where useful.
+
+2. Deliberate Visual Identity & Color System:
+   - Palette tailored for physical print production & institutional credibility:
+     * Primary Canvas: `#FFFFFF` and warm archival paper `#F8FAFC` / `#F4F5F7`
+     * Primary Ink: `#0F172A` (Deep Slate) and `#334155` (Body Slate)
+     * Muted Ink / Metadata: `#64748B`
+     * Precision Accent: `#1D4ED8` (Print Registration Blue) or `#0F4C81`
+       (Deep Cobalt) with `#047857` (Verified/Active Emerald) and `#B45309`
+       (Calibration/Warning Amber).
+     * Borders: Crisp 1px solid `#E2E8F0` dividers and subtle table rules.
+   - Typography:
+     * Headings & UI: `Inter` or `IBM Plex Sans` (`font-sans`, crisp weights 500/600/700).
+     * Specs, File Paths, Checksums, Order IDs, Shortcuts: `IBM Plex Mono` or
+       `JetBrains Mono` (`font-mono`, tabular numerals `tabular-nums`).
+   - Layout Variety Across Pages:
+     * Landing Hero: Asymmetric 2-column split — left column has clear product
+       positioning, version/checksum badge (`v1.4.6 • Windows x64 • 99.61 MB`),
+       direct Buy/Sign-In & Documentation links; right column embeds a real,
+       framed desktop screenshot switcher (Template Studio / Print Spooler /
+       Tray Calibration) with crisp captions, NOT mock vector blobs.
+     * Workflow Strip: Horizontal numbered production pipeline (`1. Design Studio`
+       -> `2. Excel & Photo Match` -> `3. Proof & Watermark PDF` -> `4. Direct
+       Epson PVC Tray Print`) showing actual keyboard shortcuts and file types.
+     * Specification Matrix: Clean engineering specification table rather than
+       marketing fluff.
+     * Documentation & Legal Pages: Editorial sticky-sidebar + readable 68ch–75ch
+       prose column with jump-to-section anchors, callouts, and code/shortcut blocks.
+
+3. Responsiveness & Accessibility:
+   - Fully responsive from `320px` mobile screens up to `1440px+` desktop displays.
+   - Keyboard-navigable menus, accessible contrast ratios (WCAG AA minimum),
+     semantic HTML (`main`, `nav`, `article`, `section`, `table`), skip-to-content
+     link, and zero horizontal overflow.
+
+================================================================================
+2. RECOMMENDED PRODUCTION TECH STACK
+================================================================================
+Build inside `/website` using the same battle-tested stack already deployed in
+WhizPoint's ecosystem (`checkout` project) so maintenance is unified:
+
+- Framework: Next.js 14+ (App Router, TypeScript, Server Actions + Route Handlers)
+- Styling: Tailwind CSS (utility-first, custom architectural theme tokens)
+- Database: Turso / libSQL (`@libsql/client`) — works locally with `file:website.db`
+  in development and `libsql://...` in production with zero provisioning friction.
+- Auth & Sessions: Custom hardened JWT HTTP-only `SameSite=Lax` cookies (`jose`)
+  + `bcryptjs` password hashing + cryptographically random email verification tokens
+  (and password reset tokens).
+- Email Delivery: Brevo SMTP via `nodemailer` (and/or existing `whizpoint-email-worker`)
+  for transactional account verification emails, purchase receipts, and unique
+  download link notifications.
+- Payments: Official `@whizpoint/checkout` SDK (`https://api.whizpoint.app`)
+  supporting M-Pesa Express (Daraja STK Push) & PayPal / Cards (Visa, Mastercard,
+  AMEX) with zero-escrow settlement and HMAC-SHA256 webhook verification.
+
+================================================================================
+3. REAL PRODUCT FACTS TO FEATURE ACCURATELY (DO NOT INVENT SPECS)
+================================================================================
+All copy on Landing, Specs, Install Guide, and Docs MUST match WhizPoint ID v1.4.6:
+
+- Product Name: WhizPoint ID (`WhizPoint ID Production Suite`)
+- Current Release: Version `1.4.6` | Target: Windows 10 / 11 (64-bit x64)
+- Installer Artifact: `WhizPoint-ID-Setup-1.4.6.exe` (~99.61 MB, offline self-contained
+  NSIS multi-page installer with maximum LZMA compression; requires zero internet
+  during card design or printing).
+- Executable: `WhizPointID.exe` (Electron desktop architecture, native 600 DPI canvas).
+- Persistent Storage Vault (Cache-Proof Architecture):
+  * Installed at `C:\ProgramData\whizid` (with subfolders `config/`, `branding/`,
+    `database/`, `photos/`, `recovery/`, `logs/`, `exports/`).
+  * NSIS installer applies Windows NTFS `icacls` Modify permissions for local Users
+    (`*S-1-5-32-545`) and preserves all designs, photos, and branding during upgrades
+    or uninstalls (`deleteAppDataOnUninstall: false`), with automatic fallback to
+    `%LOCALAPPDATA%\whizid` if system policies block ProgramData.
+  * Clearing browser caches or Windows user temp files NEVER deletes saved templates,
+    tenant branding, calibration profiles, or portraits.
+  * Automatic 45-second crash recovery snapshots (`recovery/`) + full portable
+    `.whizbackup` ZIP vault export and restore.
+- Document Workflow (CorelDRAW / Word-style desktop precision):
+  * Native `.wid` (WhizPoint ID Template), `.whizbatch` (compressed batch archive
+    with deduplicated portraits/assets), `.whizcal` (Epson Tray calibration file +
+    `WP-CAL:` share codes), and `whizid://` custom URI protocol.
+  * `Ctrl+S` (silent direct disk overwrite on open `.wid` file), `Ctrl+Shift+S`
+    (Save As), `Ctrl+O` (Open with Recent Files list showing exact PC file path,
+    timestamps, missing-file indicator, and "Show in Folder").
+  * Window titlebar & unsaved dirty flag (`*`) + Close Guard preventing accidental
+    data loss.
+- Core Production Features:
+  * CR80 Standard Card Canvas (`86 x 54 mm` / ISO/IEC 7810 ID-1 `85.60 x 53.98 mm`)
+    rendered at crisp `600 DPI` (e.g. `2031 x 1276 px` scale).
+  * Multi-page Front & Back canvas designer (Konva 2D engine) with millimeter
+    rulers, alignment snaps, rich typography, custom vector symbol library, and
+    built-in starter templates (e.g., High School Student IDs, Staff/Visiting Cards).
+  * Excel & Roster Engine: Direct `.xlsx`, `.xls`, and `.csv` parsing; automatic
+    Name/ID column detection; `{{Token}}` dynamic text interpolation; batch portrait
+    folder auto-matching with SmartCrop (`smartcrop`) face-framing and manual crop
+    review modal; missing-photo exception export.
+  * Machine-Readable Encoding: Code 128 Set B barcode generator + QR code layers
+    bound dynamically to student/staff fields.
+  * EPSON Direct PVC Tray Printing: Native support for Epson L805, L8050, L1800
+    A4 dual-slot PVC ID trays — calibrated X/Y mm offsets, independent Slot 2
+    vertical drift correction, X/Y scale compensation (`mm per 100mm`), visual
+    calibration target sheet, and clean PVC output (zero unwanted watermarks or
+    footers printed on physical PVC cards).
+  * Client Proof PDF & Verification Engine: Real-time generation timestamps
+    (`DD MMM YYYY, HH:MM:SS`), optional diagonal translucent watermarks (custom
+    text + adjustable opacity), collision-proof unique filenames
+    (`<Batch>_<Type>_YYYYMMDD_HHMMSS_RAND.pdf`), and a single compact, professional
+    tenant branding footer displaying the print bureau's uploaded logo, business
+    name, and contact details (configured during the 46.5-second first-run setup
+    wizard or Settings).
+
+================================================================================
+4. COMPLETE SITEMAP & PAGE-BY-PAGE REQUIREMENTS
+================================================================================
+
+A. PUBLIC MARKETING & PRODUCT PAGES
+-----------------------------------
+1. `/` — Landing Page
+   - Clean top navigation bar (`Features`, `Specifications`, `How to Install`,
+     `Docs`, `Pricing`, `Support`, `Sign In` / `Account`, primary CTA `Purchase License`).
+   - Focused Hero Section: Clear explanation of what WhizPoint ID replaces
+     (slow CorelDRAW manual mail-merge, lost browser-cache tools, misaligned PVC
+     trays), key specs bar (`v1.4.6 • Windows 10/11 x64 • Offline Vault • 600 DPI`),
+     primary CTA (`Buy License & Download`) + secondary CTA (`Read Documentation`).
+   - Right-hand interactive tabbed screenshot frame showcasing real captured UI
+     screens (Designer Studio, Data/Excel Batch Match, Proof Sheet PDF, Epson Tray
+     Calibration) — NEVER fake abstract UI mockups.
+   - Production Pipeline Section: 4-step structured technical breakdown showing
+     Design -> Data & Photo Batch -> Proof PDF -> Physical PVC Tray Print.
+   - Architectural Differentiation Grid (2-column tabular contrast): Comparing
+     "Generic Web ID Tools / Manual Corel Merge" vs "WhizPoint ID Desktop Suite"
+     (Cache-proof `C:\ProgramData\whizid`, silent `.wid` saves, hardware tray
+     compensation, tenant-branded single PDF proof footer).
+   - Starter Industry Use Cases: Print Bureaus & Cyber Cafes, Secondary Schools &
+     Universities, Corporate HR & Security Desks.
+   - Pricing & Licensing Table (fetched dynamically from DB `plans` table so Admin
+     can adjust KES pricing without redeploying):
+     * Single Workstation License (1 PC activation/seat, lifetime v1.4.x updates)
+     * Studio / Bureau Pack (Up to 3 Workstations, priority WhatsApp/ticket support)
+     * Institutional / Enterprise Site License (Unlimited campus seats + onboarding)
+     Display all prices natively in **KES** (`KES 12,500`, `KES 28,000`, `KES 65,000`
+     or Admin-configured KES tiers). Note clearly beneath the table that international
+     Visa/Mastercard & PayPal buyers are supported seamlessly via WhizPoint Checkout's
+     automatic KES-to-USD FX normalization at payment time.
+   - Validated Screenshots Gallery Strip (links to full-resolution lightbox view).
+   - Concise Bottom Call-to-Action & Grounded Multi-Column Footer (Product, Docs,
+     Legal & Compliance, Support Desk).
+
+2. `/screenshots` — Verified Production Screenshots & Walkthrough
+   - Structured visual tour organized by workflow tab:
+     1) First-Run Setup Wizard & Tenant Branding
+     2) Template Studio (Front/Back CR80 Canvas & Properties)
+     3) Data Manager (Excel Import & Batch Photo Auto-Match)
+     4) Crop Review & SmartCrop Portrait Framing
+     5) Print Spooler (Watermarked A4 Proof Sheet & Single Tenant Footer)
+     6) Epson PVC Tray Calibration Wizard
+   - IMPORTANT IMPLEMENTATION DETAIL FOR SCREENSHOTS:
+     Configure a dedicated asset structure `/public/screenshots/` with fallback
+     crisp placeholder frames displaying exact capture instructions & resolution
+     metadata (`1440x900 PNG`) until the owner drops in the actual PNG captures from
+     their running desktop app (or provide an Admin Screenshot Manager / upload slot
+     if desired, or clear `/public/screenshots/*.png` paths so every screenshot on
+     the site is authentic). Also inspect real `.wid` templates (`Kijabe Girls
+     High School` & `Precious Blood Riruta`) as factual examples.
+
+3. `/specs` — Detailed Technical Specifications
+   - Dense, well-structured engineering specification tables covering:
+     * System Requirements (OS: Windows 10 / 11 64-bit, RAM: 4 GB min / 8 GB rec,
+       Disk: 350 MB app + dynamic vault space in `C:\ProgramData\whizid`, Display:
+       1280x720 min / 1920x1080 rec).
+     * Rendering & Color Geometry (600 DPI rasterization, CR80 `86x54mm` bleed/safe
+       margins, pixel dimensions, PNG/JPEG/SVG asset deduplication).
+     * Printer Hardware Compatibility (Epson L805, L8050, L1800 direct A4 PVC tray,
+       generic Windows GDI/CUPS laser/inkjet A4 proof printers, calibration tolerance
+       in 0.1 mm increments).
+     * Supported Data & File Formats (`.wid`, `.whizbatch`, `.whizcal`, `.whizbackup`,
+       `.xlsx`, `.xls`, `.csv`, `.pdf`, `.html`, `.png`, `.jpg`, `.webp`, `.svg`).
+     * Storage Vault Directory Specification (`C:\ProgramData\whizid\` tree diagram
+       explaining `config/`, `branding/`, `database/`, `photos/`, `recovery/`,
+       `logs/`, `exports/` and NTFS ACL behavior).
+     * Current Release Integrity Block (dynamically pulled from Admin's active
+       release: Version `1.4.6`, File Name, Size, SHA-256 checksum with 1-click Copy,
+       Release Date).
+
+4. `/install` — Detailed Installation & First-Run Setup Guide
+   - Step-by-step operational guide with clean numbered steps:
+     * Step 1: Account Creation, Email Verification & License Purchase via WhizPoint
+       Checkout -> Receiving your Unique Tokenized Download Link.
+     * Step 2: Downloading `WhizPoint-ID-Setup-1.4.6.exe` & verifying SHA-256
+       checksum (`Get-FileHash WhizPoint-ID-Setup-1.4.6.exe -Algorithm SHA256`).
+     * Step 3: Windows Defender SmartScreen guidance (clear instructions if Windows
+       prompts "More info -> Run anyway" on newly published installers).
+     * Step 4: Walking through the Graphical NSIS Installer Wizard (Install Path,
+       Start Menu/Desktop shortcuts, automated creation of `C:\ProgramData\whizid`
+       with `icacls` permissions).
+     * Step 5: Completing the First-Run Setup & Provisioning Wizard (~46 seconds):
+       setting your Print Bureau / School Business Name, tagline/contact, uploading
+       your company logo (which appears exclusively in the single PDF proof footer),
+       and calibrating hardware printer defaults.
+     * Step 6: Upgrading from older versions safely (confirming zero data loss).
+
+5. `/docs` (and `/docs/[slug]`) — Full Interactive Documentation Hub
+   - Two-column technical documentation layout (searchable left sidebar + clean
+     anchor-linked content + right-side "On this page" TOC):
+     * Getting Started & Interface Tour (Ribbon, Left Toolbox, Canvas, Right
+       Properties, Bottom Palette).
+     * Document Workflow (New, Open, Recent Files with PC paths, Silent `Ctrl+S`,
+       Save As `Ctrl+Shift+S`, `.wid` vs `.whizbatch`, Crash Recovery).
+     * Designing Front & Back Cards (Text interpolation `{{Field}}`, dynamic fonts,
+       shapes, logos, Code 128 Set B barcodes, QR codes, Symbol Library).
+     * Batch Excel Import & Smart Photo Matching (CSV/XLSX formatting rules, Admission
+       Number/Photo ID filename matching, SmartCrop review, exporting unmatched rows).
+     * Epson PVC Tray Calibration Guide (Measuring Slot 1 & Slot 2 drift in mm,
+       exporting/importing `.whizcal` profiles across PCs).
+     * Client Proof PDFs, Watermarks & Tenant Branding Footer (Configuring custom
+       watermarks, unique timestamps, saving PDFs anywhere on disk).
+     * Vault Backup, Restore & Disaster Recovery (`.whizbackup` exports, moving to
+       a new PC, relocating the vault path in Settings).
+     * Troubleshooting & Print Audit Logs.
+
+6. `/contact` — Functional Contact & Centralized Support Routing
+   - Designed cleanly with two practical, honest paths:
+     * **Primary Official Support Ticketing Desk (Direct Handoff):**
+       Prominent, clear panel explaining WhizPoint's centralized ticketing system
+       with a primary button **"Open Official Support Ticket Portal ->"** that
+       opens `https://www.whizpoint.app/contacts` in a **new browser tab**
+       (`target="_blank" rel="noopener noreferrer"`). Also let users pre-select their
+       issue category (Pre-Sales / License Purchase, Payment & Unique Download Link,
+       Epson Printer Calibration, Bug Report) and copy a diagnostic summary (Account
+       Email, Order/Session ID, App Version) to paste directly into the ticket.
+     * **Direct Official Channels:**
+       - Official Support & Licensing Email: `id@whizpoint.app` (`mailto:id@whizpoint.app`)
+       - Phone: `0740841168` (`+254 740 841 168`, clickable `tel:+254740841168`)
+       - WhatsApp Business: `+254 740 841 168` (`https://wa.me/254740841168`,
+         opens new tab)
+       - Support Operating Hours & Typical Response SLA.
+     * **Optional In-Page Pre-Ticket Callback / Quick Inquiry Form** (optional or
+       sends confirmation / directs straight to `www.whizpoint.app/contacts` so there
+       are no fragmented dead-end ticket queues). Explicitly state on the UI that
+       official support tickets are managed centrally at `www.whizpoint.app/contacts`.
+
+7. VERY DETAILED LEGAL, PRIVACY & COMPLIANCE CENTER
+   Implement dedicated, deeply thorough, lawyer-grade pages (readable, numbered
+   clauses, Effective Date, Table of Contents, print-friendly):
+   - `/legal/privacy` — Privacy Policy (Covering TWO distinct scopes transparently:
+     1) **Desktop Application Offline Privacy:** Explicitly documents that WhizPoint ID
+        desktop stores all student/employee records, Excel sheets, portraits, logos,
+        and templates strictly offline inside the user's local `C:\ProgramData\whizid`
+        vault. No biometric photos, student rosters, or ID card designs are uploaded
+        to WhizPoint servers.
+     2) **Website, Licensing & Checkout Data:** Account name, email, phone number
+        (for M-Pesa STK formatting), hashed passwords (`bcryptjs`), JWT essential
+        cookies, download IP/audit timestamps, transactional emails sent from
+        `id@whizpoint.app` (via Brevo SMTP / Cloudflare Email Worker), and
+        WhizPoint Checkout payment references (`session_id`, M-Pesa receipt / PayPal
+        order ID) stored in encrypted Turso/libSQL. Includes Data Protection officer
+        contact (`id@whizpoint.app`), user data rights (access, correction, deletion),
+        retention schedules, and Kenya Data Protection Act (2019) + GDPR alignment).
+   - `/legal/terms` — End-User License Agreement (EULA) & Terms of Service:
+     * Software license grant (per-workstation / multi-seat / institutional terms),
+       strict prohibition against redistributing, cracking, reselling installer
+       binaries, or sharing unique download links publicly.
+     * Intellectual property rights: WhizPoint retains ownership of the software,
+       while **the customer/tenant retains 100% ownership** of all `.wid` templates,
+       designs, uploaded business logos, and generated ID card PDFs.
+     * Acceptable use & compliance responsibility (customer warrants legal authority
+       to produce organization/school IDs and complies with institutional identity
+       laws; anti-forgery indemnity).
+     * Limitation of liability, hardware calibration disclaimers (printer feed
+       variances on third-party Epson trays), and governing law (Republic of Kenya).
+   - `/legal/refunds` — Billing, Digital Delivery & Refund Policy:
+     * Clear terms on instant digital fulfillment via unique download URLs, failed or
+       duplicate M-Pesa/PayPal deductions, how refunds/disputes are resolved via
+       `www.whizpoint.app/contacts`, and non-refundable terms once a binary download
+       quota has been consumed unless verified critical defect on target OS.
+   - `/legal/security` — Security & Data Integrity Architecture:
+     * Documents HTTPS/TLS transport, HMAC-SHA256 webhook verification, signed
+       time-limited download tokens, AES-256-GCM vaulting inside WhizPoint Checkout,
+       SHA-256 binary integrity verification for `.exe` installers, and desktop
+       local-storage isolation.
+   - `/legal/cookies` — Essential Cookie Policy (strictly necessary HTTP-only auth
+     session cookie disclosure; zero invasive third-party ad trackers).
+
+================================================================================
+5. USER AUTHENTICATION, EMAIL VERIFICATION & CUSTOMER PORTAL
+================================================================================
+Users MUST create an account and verify their email BEFORE completing checkout
+(or immediately during onboarding) so every license and unique download URL is
+permanently bound to a verified customer account.
+
+Routes:
+- `/signup`: Full Name, Email, Phone Number (optional/recommended for M-Pesa STK),
+  Business/School Name, Password + Confirm Password.
+  * On submit: Creates user with `email_verified = 0`, generates a secure random
+    256-bit verification token stored hashed in `email_verification_tokens` with
+    24-hour expiry, and sends a crisp, human-designed HTML verification email from
+    `id@whizpoint.app` via Brevo SMTP / Cloudflare Email Worker
+    (`verifyUrl = https://<domain>/verify-email?token=...`).
+- `/verify-email`: Validates token, marks `email_verified = 1`, invalidates used
+  token, displays clear success confirmation with direct button to continue to
+  `/checkout` or `/account`. Includes "Resend Verification Email" (rate-limited,
+  e.g., max 1 request per 60 seconds).
+- `/login`, `/forgot-password`, `/reset-password`: Full standard auth flow with
+  JWT cookie (`whizid_session`).
+- `/account` (Protected Customer Dashboard):
+  * Verification status banner if unverified (with 1-click Resend).
+  * **Purchased Licenses & Orders Table:** Order ID, Plan Name, Payment Method
+    (M-Pesa / PayPal), Amount & Currency, Receipt Reference, Purchase Timestamp,
+    and Status.
+  * **Download Installer Section (Unique Per-Buyer Links):**
+    - Displays active paid release (`v1.4.6`, SHA-256 checksum, file size).
+    - Shows the buyer's **Unique Download URL** + remaining download allowance
+      (e.g., `5 of 5 downloads remaining` within expiry window, or `Generate Fresh
+      Signed Download Link` button if expired while license is active).
+    - Clicking Download hits `/api/download/[token]`.
+  * Account Profile & Quick Support shortcut (`www.whizpoint.app/contacts` with
+    Order Reference pre-copied).
+
+================================================================================
+6. WHIZPOINT CHECKOUT INTEGRATION & UNIQUE DOWNLOAD URL ARCHITECTURE
+================================================================================
+Integrate directly against the verified WhizPoint Checkout specification in
+`C:\Users\whizpoint\Documents\codes\checkout`:
+
+1. Environment Variables (`.env.local` & `.env.example`):
+   - `TURSO_DATABASE_URL` (e.g. `file:website.db` for local dev or `libsql://...`)
+   - `TURSO_AUTH_TOKEN`
+   - `JWT_SECRET` (random 64-char secret for session + download token signing)
+   - `WHIZPOINT_API_KEY` (`whiz_live_...` merchant key from checkout dashboard)
+   - `WHIZPOINT_WEBHOOK_SECRET` (from checkout app dashboard for HMAC verification)
+   - `WHIZPOINT_CHECKOUT_BASE_URL=https://api.whizpoint.app`
+   - `NEXT_PUBLIC_APP_URL=https://id.whizpoint.app` (or local `http://localhost:3000`)
+   - `DOWNLOAD_SIGNING_SECRET` (dedicated HMAC key for unique download tokens)
+   - `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT`, `BREVO_SMTP_LOGIN`, `BREVO_SMTP_KEY`
+   - `EMAIL_FROM="WhizPoint ID <id@whizpoint.app>"`
+   - `SUPPORT_EMAIL="id@whizpoint.app"`
+   - `ADMIN_BOOTSTRAP_EMAIL="id@whizpoint.app"` (or seed script for initial admin user)
+
+2. Server-Side Checkout Flow (`POST /api/checkout/create`):
+   - Require authenticated AND email-verified user (`401`/`403` otherwise).
+   - Accept `planId`. Look up the exact **KES** price strictly from the database
+     (`plans.price_kes`) — NEVER trust client-submitted prices or currencies.
+   - Create a local `orders` row with `status = 'PENDING'`, unique `orderId` (e.g.,
+     `ORD-WID-...`), `userId`, `planId`, `amount` (KES), `currency: "KES"`.
+   - Call WhizPoint Checkout via `@whizpoint/checkout` SDK (or direct `fetch` to
+     `POST https://api.whizpoint.app/api/v1/checkout/sessions` with
+     `Authorization: Bearer ${process.env.WHIZPOINT_API_KEY}`):
+     ```ts
+     const session = await checkout.sessions.create({
+       amount: plan.price_kes,
+       currency: "KES", // Brand pricing is KES; PayPal/Card buyers normalize automatically at checkout
+       description: `WhizPoint ID v1.4.6 — ${plan.name}`,
+       customerName: user.name,
+       customerEmail: user.email,
+       customerPhone: user.phone || customerPhoneInput,
+       orderId: localOrderId,
+       items: [{ name: `WhizPoint ID — ${plan.name}`, quantity: 1, unitPrice: plan.price_kes }],
+       successUrl: `${APP_URL}/checkout/success?order_id=${localOrderId}`,
+       cancelUrl: `${APP_URL}/checkout/cancel?order_id=${localOrderId}`,
+       metadata: {
+         userId: user.id,
+         planId: plan.id,
+         orderId: localOrderId,
+         product: "whizpoint-id",
+       },
+     });
+     ```
+   - Save `checkout_session_id = session.sessionId` onto the `orders` row and return
+     `{ checkoutUrl: session.checkoutUrl }` to the frontend to redirect the buyer
+     to the hosted WhizPoint Checkout interface (`https://api.whizpoint.app/c/sess_...`).
+
+3. Webhook Fulfillment (`POST /api/webhooks/whizpoint`):
+   - Read RAW request text (`await req.text()`) BEFORE JSON parsing.
+   - Verify `X-Whizpoint-Signature` header using `HMAC-SHA256` with
+     `WHIZPOINT_WEBHOOK_SECRET` and `crypto.timingSafeEqual`. Reject `401` if invalid.
+   - Handle `event === "checkout.session.completed"`:
+     * Locate order by `data.sessionId` or `data.metadata.orderId`.
+     * Idempotency guard: if order is already `COMPLETED`, return `200 OK` cleanly.
+     * Verify paid amount/currency matches order.
+     * Mark order `COMPLETED`, store `payment_method` (`mpesa` or `paypal`),
+       `reference_number` (`data.referenceNumber`), and `paid_at`.
+     * Create active `license` record for the user + generate a **Unique Download
+       Grant** (`download_tokens` table) tied to that `userId`, `orderId`, and the
+       active `releaseId`.
+     * Email the buyer an official order receipt + their unique download link via
+       Brevo SMTP.
+
+4. Return Page Double-Check Verification (`GET /checkout/success`):
+   - WhizPoint Checkout appends tracking query parameters (`session_id`, `status`,
+     `amount`, `currency`, `reference`, `payment_method`, `order_id`, etc.) when
+     redirecting back to `successUrl`.
+   - NEVER unlock the download purely from URL query parameters!
+   - On `/checkout/success`, the server component/API immediately checks the local
+     `orders` status; if still `PENDING` (e.g., webhook arrived slightly slower),
+     it executes a server-to-server call to
+     `GET https://api.whizpoint.app/api/v1/checkout/sessions/${sessionId}/status`.
+     If Checkout confirms `session.status === "COMPLETED"`, run the same idempotent
+     fulfillment logic immediately so the user gets their unique download link
+     with zero waiting!
+
+5. Unique Per-Buyer Download Link Engine (`/api/download/[token]`):
+   - Admin posts the real upstream installer file URL (e.g., Cloudflare R2 private
+     bucket/key or hidden CDN URL) inside the Admin Releases Console. The raw
+     upstream URL is NEVER exposed publicly in HTML or frontend JSON.
+   - Instead, each verified paying buyer receives a unique token URL:
+     `https://id.whizpoint.app/api/download/wdl_<random_hex_and_hmac>`
+   - When `/api/download/[token]` is requested:
+     1) Validate token exists in `download_tokens`, is NOT revoked, is NOT expired,
+        and `download_count < max_downloads` (e.g., max 5 downloads per link; user
+        can regenerate a fresh link from `/account` up to fair-use rate limits).
+     2) Optionally enforce that the requester has a valid authenticated `whizid_session`
+        matching `token.user_id` (recommended toggle in Admin: strict account lock
+        vs token-only fallback for headless download managers).
+     3) Atomically increment `download_count`, log IP address + User-Agent +
+        timestamp into `download_logs`.
+     4) Deliver the installer cleanly:
+        - If upstream URL is an S3/R2 object key and R2 signing credentials are
+          configured, generate a short-lived (60-second) presigned URL and issue
+          a `302 Redirect` with `Cache-Control: no-store`.
+        - Otherwise, proxy-stream the file (or support HTTP `Range` headers for
+          resumable 99.61 MB downloads!) with `Content-Disposition: attachment;
+          filename="WhizPoint-ID-Setup-1.4.6.exe"`.
+
+================================================================================
+7. ADMIN DASHBOARD (`/admin`)
+================================================================================
+Role-protected (`role = 'ADMIN'`) back-office portal with clean, dense, crisp UI:
+
+1. Releases & Download URL Manager (`/admin/releases`):
+   - Form to publish or update the active installer release:
+     * Version (e.g., `1.4.6`)
+     * Artifact Filename (e.g., `WhizPoint-ID-Setup-1.4.6.exe`)
+     * Upstream File URL (private/origin URL where the `.exe` is hosted)
+     * File Size label (e.g., `99.61 MB`) & exact byte length
+     * SHA-256 Checksum (displayed publicly on `/specs` and `/install` for safety)
+     * Release Notes / Changelog (Markdown supported)
+     * Toggle `is_active` (determines which release paying buyers download) and
+       `is_latest`
+   - Supports setting `default_max_downloads` (e.g. 5) and `token_ttl_hours` (e.g.
+     72 hours) per link.
+
+2. Pricing & Plan Configurator (`/admin/plans`):
+   - Edit license tiers (Single Seat, Studio Pack, Enterprise), **KES** pricing,
+     seat allowances, and active status.
+
+3. Customers & Verification Manager (`/admin/users`):
+   - Search users by email, name, phone, or verification status.
+   - Manually verify/unverify an account, suspend abusive accounts, or grant a
+     complimentary/offline manual license (e.g., for cash/direct bank transfers).
+
+4. Orders, Checkout Audit & Unique Download Links (`/admin/orders`):
+   - View every WhizPoint Checkout session (`PENDING`, `COMPLETED`, `FAILED`),
+     M-Pesa receipt number / PayPal order ID, and customer contact details.
+   - Inspect generated unique download URLs per order, download count used (`2/5`),
+     IP download logs, and buttons to **Revoke Token**, **Reset Download Count**,
+     or **Re-issue Fresh Unique Link** and email it to the buyer.
+
+5. System Health & Webhook Tester (`/admin/settings`):
+   - Shows masked status of `WHIZPOINT_API_KEY`, `WHIZPOINT_WEBHOOK_SECRET`,
+     Turso DB connectivity, Brevo SMTP status, and a webhook signature simulator
+     tool for verifying live checkout integration.
+
+================================================================================
+8. DATABASE SCHEMA DESIGN (TURSO / LIBSQL)
+================================================================================
+Create clean SQL migrations (`lib/db.ts`) with proper indexes and foreign keys:
+
+- `users`:
+  `id, name, email (UNIQUE), phone, organization_name, password_hash, role ('USER'|'ADMIN'), email_verified (0|1), created_at, updated_at`
+- `email_verification_tokens`:
+  `id, user_id, token_hash (UNIQUE), type ('VERIFY_EMAIL'|'RESET_PASSWORD'), expires_at, used_at, created_at`
+- `plans`:
+  `id, slug (UNIQUE), name, description, price_kes, currency ('KES'), max_seats, features_json, is_active, sort_order, created_at`
+- `releases`:
+  `id, version, filename, download_source_url, sha256_checksum, file_size_bytes, file_size_label, release_notes, is_active, created_at, updated_at`
+- `orders`:
+  `id, user_id, plan_id, checkout_session_id (UNIQUE), amount, currency, status ('PENDING'|'COMPLETED'|'FAILED'|'CANCELLED'|'REFUNDED'), payment_method, reference_number, metadata_json, paid_at, created_at`
+- `licenses`:
+  `id, user_id, order_id, plan_id, license_key (UNIQUE), max_seats, status ('ACTIVE'|'REVOKED'), created_at`
+- `download_tokens`:
+  `id, token (UNIQUE), user_id, order_id, release_id, download_count, max_downloads, expires_at, is_revoked (0|1), last_downloaded_at, created_at`
+- `download_logs`:
+  `id, download_token_id, user_id, release_id, ip_address, user_agent, downloaded_at`
+- `webhook_events`:
+  `id, session_id, event_type, signature_valid (0|1), payload_json, processed_at`
+
+================================================================================
+9. FILE TREE STRUCTURE TO GENERATE INSIDE `/website`
+================================================================================
+website/
+├── .env.example
+├── package.json
+├── next.config.mjs
+├── tailwind.config.ts
+├── tsconfig.json
+├── lib/
+│   ├── db.ts                   # Turso client + schema migrations + seed admin/plans
+│   ├── auth.ts                 # Password hashing, JWT cookies, role/verified guards
+│   ├── email.ts                # Brevo SMTP / verification & download link emails
+│   ├── checkout.ts             # WhizPoint Checkout SDK / REST wrapper & HMAC verify
+│   ├── downloadTokens.ts       # Unique download URL generator, verifier & logger
+│   └── validation.ts           # Zod / strict input & phone normalization helpers
+├── components/
+│   ├── Header.tsx              # Grounded nav with active states & account menu
+│   ├── Footer.tsx              # Structured multi-column footer + legal & support links
+│   ├── ScreenshotViewer.tsx    # Tabbed real screenshot inspector with crisp captions
+│   ├── DocsSidebar.tsx         # Sticky searchable documentation navigation
+│   ├── LegalLayout.tsx         # Editorial legal prose layout with TOC & timestamps
+│   ├── CheckoutButton.tsx      # Verified-account guard + KES checkout redirect
+│   └── CopyButton.tsx          # Clipboard utility for SHA-256 checksums / commands
+├── public/
+│   └── screenshots/            # Real app PNG captures + clear manifest metadata
+├── app/
+│   ├── layout.tsx
+│   ├── globals.css
+│   ├── page.tsx                # Landing page
+│   ├── screenshots/page.tsx    # Real UI screenshots showcase
+│   ├── specs/page.tsx          # Hardware, rendering, vault & checksum specs
+│   ├── install/page.tsx        # Installation & 46.5s Setup Wizard guide
+│   ├── docs/page.tsx           # Full documentation index & manual
+│   ├── contact/page.tsx        # Centralized ticketing handoff (www.whizpoint.app/contacts)
+│   ├── legal/
+│   │   ├── privacy/page.tsx
+│   │   ├── terms/page.tsx
+│   │   ├── refunds/page.tsx
+│   │   ├── security/page.tsx
+│   │   └── cookies/page.tsx
+│   ├── login/page.tsx
+│   ├── signup/page.tsx
+│   ├── verify-email/page.tsx
+│   ├── forgot-password/page.tsx
+│   ├── reset-password/page.tsx
+│   ├── account/page.tsx        # Customer licenses & unique download links portal
+│   ├── checkout/
+│   │   ├── success/page.tsx    # Server-verified order fulfillment & immediate link
+│   │   └── cancel/page.tsx
+│   ├── admin/
+│   │   ├── layout.tsx          # Strict ADMIN role gate
+│   │   ├── page.tsx            # Overview metrics (revenue, verified users, downloads)
+│   │   ├── releases/page.tsx   # Post/update installer URLs, SHA-256 & release notes
+│   │   ├── plans/page.tsx      # Pricing tier controls
+│   │   ├── users/page.tsx      # Account verification & manual license actions
+│   │   └── orders/page.tsx     # Checkout audit + unique download link revocation
+│   └── api/
+│       ├── health/route.ts
+│       ├── auth/
+│       │   ├── signup/route.ts
+│       │   ├── login/route.ts
+│       │   ├── logout/route.ts
+│       │   ├── verify-email/route.ts
+│       │   ├── resend-verification/route.ts
+│       │   ├── forgot-password/route.ts
+│       │   └── reset-password/route.ts
+│       ├── checkout/create/route.ts
+│       ├── webhooks/whizpoint/route.ts
+│       ├── download/[token]/route.ts
+│       ├── account/regenerate-link/route.ts
+│       └── admin/
+│           ├── releases/route.ts
+│           ├── plans/route.ts
+│           ├── users/route.ts
+│           └── orders/route.ts
+
+================================================================================
+10. ACCEPTANCE & QUALITY CHECKLIST BEFORE FINISHING
+================================================================================
+Verify every item below passes before concluding implementation:
+[ ] Zero AI cliché layouts: sharp 4px-6px radii, disciplined whitespace, tabular
+    monospace specs, zero rainbow gradients or fake decorative floating cards.
+[ ] Responsive verification at 320px, 768px, 1024px, and 1440px.
+[ ] Contact page prominently opens `https://www.whizpoint.app/contacts` in a new
+    tab (`target="_blank" rel="noopener noreferrer"`) plus phone/WhatsApp links.
+[ ] Unverified users CANNOT initiate Checkout (`403` enforced server-side) and see
+    a clear prompt to verify via email first.
+[ ] Checkout creates real sessions via `api.whizpoint.app/api/v1/checkout/sessions`
+    and handles both async HMAC-SHA256 webhooks AND server-side `/status` fallback.
+[ ] Admin can post/edit the upstream `.exe` URL in `/admin/releases`; the raw
+    upstream URL is NEVER leaked to unauthenticated users or client HTML.
+[ ] Paying verified buyers receive cryptographically unique, download-capped,
+    auditable download URLs (`/api/download/<token>`) supporting HTTP Range resume.
+[ ] Privacy, Terms, Refunds, Security, and Cookie pages explicitly distinguish
+    between local desktop offline vault (`C:\ProgramData\whizid`) and website
+    account/billing telemetry.
+[ ] `npm run build` and TypeScript `tsc --noEmit` succeed with zero errors.
+================================================================================

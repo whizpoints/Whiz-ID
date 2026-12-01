@@ -1,18 +1,75 @@
-import { Stage, Layer, Rect, Text, Transformer, Image as KonvaImage, Group, Line, Path as KonvaPath } from 'react-konva';
-import { useDesignStore, ImageNode, TextNode, IconNode } from '@/store/useDesignStore';
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { Stage, Layer, Rect, Text, Transformer, Image as KonvaImage, Group, Line, Arrow, Path as KonvaPath } from 'react-konva';
+import {
+  useDesignStore,
+  createUniqueId,
+  type DesignNode,
+  type ImageNode,
+  type TextNode,
+  type IconNode,
+  type BarcodeNode,
+  type ShapeNode,
+  type LineNode,
+} from '@/store/useDesignStore';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import type { KonvaEventObject } from 'konva/lib/Node';
 import { Rulers, RULER_THICKNESS } from './Rulers';
 import { detectFaceRegion, calculateIdCardCrop, type CropCoordinates } from '@/services/smartPhotoService';
+import { renderBarcodePreviewCanvas } from '@/services/barcodeService';
 
 const PIXELS_PER_MM = 4;
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 10;
 
+function computeCanvasAutoFitFontSize(node: TextNode): number {
+  const baseSize = node.fontSize || 16;
+  if (!node.autoFit || typeof document === 'undefined') return baseSize;
+  const pad = node.padding ?? 4;
+  const maxW = Math.max(8, node.width - pad * 2);
+  const maxH = Math.max(8, node.height - pad * 2);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return baseSize;
+
+  const fontStyle = (node.bold && node.italic ? 'bold italic' : node.bold ? 'bold' : node.italic ? 'italic' : '').trim();
+  const fontFamily = node.fontFamily || 'Inter';
+  const text = node.text || '';
+  const shouldWrap = Boolean(node.wordWrap || text.includes('\n'));
+
+  let size = baseSize;
+  const minSize = 6;
+  while (size > minSize) {
+    ctx.font = `${fontStyle ? fontStyle + ' ' : ''}${size}px "${fontFamily}", Inter, sans-serif`;
+    if (!shouldWrap) {
+      if (ctx.measureText(text).width <= maxW && size * 1.2 <= maxH) break;
+    } else {
+      const words = text.split(/\s+/).filter(Boolean);
+      let lineCount = 1;
+      let current = words[0] || '';
+      let maxLineW = ctx.measureText(current).width;
+      for (let i = 1; i < words.length; i++) {
+        const test = `${current} ${words[i]}`;
+        const tw = ctx.measureText(test).width;
+        if (tw <= maxW) {
+          current = test;
+          maxLineW = Math.max(maxLineW, tw);
+        } else {
+          lineCount += 1;
+          current = words[i];
+          maxLineW = Math.max(maxLineW, ctx.measureText(current).width);
+        }
+      }
+      if (maxLineW <= maxW && lineCount * size * 1.2 <= maxH) break;
+    }
+    size -= 0.5;
+  }
+  return Math.max(minSize, size);
+}
+
 interface ImageNodeRendererProps {
   node: ImageNode;
   activeTool: string;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, additive?: boolean) => void;
+  onDragMove: (e: KonvaEventObject<DragEvent>, node: DesignNode) => void;
   onDragEnd: (e: KonvaEventObject<DragEvent>, id: string) => void;
   onTransformEnd: (e: KonvaEventObject<Event>, id: string) => void;
 }
@@ -21,6 +78,7 @@ function ImageNodeRenderer({
   node,
   activeTool,
   onSelect,
+  onDragMove,
   onDragEnd,
   onTransformEnd,
 }: ImageNodeRendererProps) {
@@ -28,13 +86,19 @@ function ImageNodeRenderer({
   const [smartCrop, setSmartCrop] = useState<CropCoordinates | null>(null);
 
   useEffect(() => {
+    let isMounted = true;
     if (!node.src) {
-      setImage(null);
-      setSmartCrop(null);
-      return;
+      Promise.resolve().then(() => {
+        if (isMounted) {
+          setImage(null);
+          setSmartCrop(null);
+        }
+      });
+      return () => {
+        isMounted = false;
+      };
     }
 
-    let isMounted = true;
     const img = new window.Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -57,14 +121,17 @@ function ImageNodeRenderer({
 
   // Compute smart head-and-shoulder ID crop offline
   useEffect(() => {
+    let isMounted = true;
     if (!image || !image.naturalWidth || !image.naturalHeight) {
-      setSmartCrop(null);
-      return;
+      Promise.resolve().then(() => {
+        if (isMounted) setSmartCrop(null);
+      });
+      return () => {
+        isMounted = false;
+      };
     }
 
-    let isMounted = true;
-
-    // Immediately compute synchronous upper portrait crop (0 latency)
+    // Compute synchronous upper portrait crop and refine via async face detector
     const initial = calculateIdCardCrop(
       image.naturalWidth,
       image.naturalHeight,
@@ -72,7 +139,9 @@ function ImageNodeRenderer({
       node.height,
       null
     );
-    setSmartCrop(initial);
+    Promise.resolve().then(() => {
+      if (isMounted) setSmartCrop(initial);
+    });
 
     // Asynchronously detect face region (Electron native / YCbCr skin cluster / smartcrop)
     detectFaceRegion(image, node.src).then((faceBox) => {
@@ -103,9 +172,10 @@ function ImageNodeRenderer({
       height={node.height}
       rotation={node.rotation}
       opacity={node.opacity ?? 1}
-      draggable={activeTool === 'select'}
-      onClick={() => onSelect(node.id)}
+      draggable={!node.locked && activeTool === 'select'}
+      onClick={(e) => onSelect(node.id, e.evt.shiftKey)}
       onTap={() => onSelect(node.id)}
+      onDragMove={(e) => onDragMove(e, node)}
       onDragEnd={(e) => onDragEnd(e, node.id)}
       onTransformEnd={(e) => onTransformEnd(e, node.id)}
     >
@@ -126,7 +196,7 @@ function ImageNodeRenderer({
           let imgH = node.height;
           let cropProps: { x: number; y: number; width: number; height: number } | undefined = undefined;
 
-          const effectiveFit = node.isPhotoPlaceholder ? 'cover' : (node.fit || 'cover');
+          const effectiveFit = node.fit || (node.isPhotoPlaceholder ? 'cover' : 'contain');
           if (effectiveFit === 'contain' && image.naturalWidth > 0 && image.naturalHeight > 0) {
             const scale = Math.min(node.width / image.naturalWidth, node.height / image.naturalHeight);
             imgW = image.naturalWidth * scale;
@@ -202,6 +272,86 @@ function ImageNodeRenderer({
   );
 }
 
+interface BarcodeNodeRendererProps {
+  node: BarcodeNode;
+  activeTool: string;
+  onSelect: (id: string, additive?: boolean) => void;
+  onDragMove: (e: KonvaEventObject<DragEvent>, node: DesignNode) => void;
+  onDragEnd: (e: KonvaEventObject<DragEvent>, id: string) => void;
+  onTransformEnd: (e: KonvaEventObject<Event>, id: string) => void;
+}
+
+function BarcodeNodeRenderer({
+  node,
+  activeTool,
+  onSelect,
+  onDragMove,
+  onDragEnd,
+  onTransformEnd,
+}: BarcodeNodeRendererProps) {
+  const previewCanvas = useMemo(
+    () =>
+      renderBarcodePreviewCanvas(node.width, node.height, {
+        format: node.format || (node.type === 'qr' ? 'qr' : 'code128'),
+        value: node.value || '{{ADM_NO}}',
+        fill: node.fill || '#0f172a',
+        backgroundColor: node.backgroundColor ?? '#ffffff',
+        showText: node.showText ?? true,
+        fontSize: node.fontSize ?? 8,
+        padding: node.padding ?? 3,
+      }),
+    [
+      node.width,
+      node.height,
+      node.format,
+      node.type,
+      node.value,
+      node.fill,
+      node.backgroundColor,
+      node.showText,
+      node.fontSize,
+      node.padding,
+    ]
+  );
+
+  return (
+    <Group
+      key={node.id}
+      id={node.id}
+      x={node.x}
+      y={node.y}
+      width={node.width}
+      height={node.height}
+      rotation={node.rotation}
+      opacity={node.opacity ?? 1}
+      draggable={!node.locked && activeTool === 'select'}
+      onClick={(e) => onSelect(node.id, e.evt.shiftKey)}
+      onTap={() => onSelect(node.id)}
+      onDragMove={(e) => onDragMove(e, node)}
+      onDragEnd={(e) => onDragEnd(e, node.id)}
+      onTransformEnd={(e) => onTransformEnd(e, node.id)}
+    >
+      <Rect
+        width={node.width}
+        height={node.height}
+        fill={node.backgroundColor && node.backgroundColor !== 'transparent' ? node.backgroundColor : 'rgba(255,255,255,0.01)'}
+        stroke="#e2e8f0"
+        strokeWidth={0.5}
+      />
+      {previewCanvas && (
+        <KonvaImage
+          image={previewCanvas}
+          x={0}
+          y={0}
+          width={node.width}
+          height={node.height}
+          listening={false}
+        />
+      )}
+    </Group>
+  );
+}
+
 // Since we are unmounting, we need a global store to remember pan/zoom just for memory persistence.
 // Alternatively, we use Zustand, but we MUST avoid dispatching in render.
 export function DesignCanvas() {
@@ -210,16 +360,21 @@ export function DesignCanvas() {
   const activeTool = useDesignStore((state) => state.activeTool);
   const setActiveTool = useDesignStore((state) => state.setActiveTool);
   const nodes = useDesignStore((state) => state.nodes);
+  const activeSide = useDesignStore((state) => state.activeSide);
+  const frontBackground = useDesignStore((state) => state.frontBackground);
+  const backBackground = useDesignStore((state) => state.backBackground);
   const selectedNodeId = useDesignStore((state) => state.selectedNodeId);
+  const selectedNodeIds = useDesignStore((state) => state.selectedNodeIds);
   const selectNode = useDesignStore((state) => state.selectNode);
+  const selectNodes = useDesignStore((state) => state.selectNodes);
   const addNode = useDesignStore((state) => state.addNode);
   const updateNode = useDesignStore((state) => state.updateNode);
-  const deleteNode = useDesignStore((state) => state.deleteNode);
 
   // Guidelines & Rulers
   const guidelines = useDesignStore((state) => state.guidelines);
   const showRulers = useDesignStore((state) => state.showRulers);
   const showGuides = useDesignStore((state) => state.showGuides);
+  const snapToGuides = useDesignStore((state) => state.snapToGuides);
   const addGuideline = useDesignStore((state) => state.addGuideline);
   const updateGuideline = useDesignStore((state) => state.updateGuideline);
   const removeGuideline = useDesignStore((state) => state.removeGuideline);
@@ -228,6 +383,8 @@ export function DesignCanvas() {
 
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
   const [hoveredGuideId, setHoveredGuideId] = useState<string | null>(null);
+  const [activeSnapLines, setActiveSnapLines] = useState<Array<{ orientation: 'horizontal' | 'vertical'; pos: number }>>([]);
+  const [selectionBox, setSelectionBox] = useState<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
   const [activeGuideDrag, setActiveGuideDrag] = useState<{
     orientation: 'horizontal' | 'vertical';
     posMm: number;
@@ -408,12 +565,12 @@ export function DesignCanvas() {
   // Initial layout calculation: runs as soon as container has valid dimensions
   const hasInitiallyFitted = useRef(false);
   useEffect(() => {
-    if (stageSize.width > 200 && stageSize.height > 200) {
-      if (!hasInitiallyFitted.current) {
-        hasInitiallyFitted.current = true;
-        const storedScale = useDesignStore.getState().stageScale;
-        const storedPos = useDesignStore.getState().stagePos;
+    if (stageSize.width > 200 && stageSize.height > 200 && !hasInitiallyFitted.current) {
+      hasInitiallyFitted.current = true;
+      const storedScale = useDesignStore.getState().stageScale;
+      const storedPos = useDesignStore.getState().stagePos;
 
+      Promise.resolve().then(() => {
         // If storedScale is 0 or corrupted/tiny (< 0.4 or > 8), fit to card automatically
         if (!storedScale || storedScale < 0.4 || storedScale > 8) {
           fitToCard(stageSize.width, stageSize.height);
@@ -421,7 +578,7 @@ export function DesignCanvas() {
           setLocalScale(storedScale);
           setLocalPos(storedPos || { x: 0, y: 0 });
         }
-      }
+      });
     }
   }, [stageSize.width, stageSize.height, fitToCard]);
 
@@ -431,7 +588,9 @@ export function DesignCanvas() {
     if (fitCardCounter !== lastFitCounter.current) {
       lastFitCounter.current = fitCardCounter;
       if (stageSize.width > 100 && stageSize.height > 100) {
-        fitToCard(stageSize.width, stageSize.height);
+        Promise.resolve().then(() => {
+          fitToCard(stageSize.width, stageSize.height);
+        });
       }
     }
   }, [fitCardCounter, stageSize.width, stageSize.height, fitToCard]);
@@ -467,18 +626,21 @@ export function DesignCanvas() {
   }, [zoomAction, stageSize.width, stageSize.height, showRulers]);
 
   useEffect(() => {
-    if (selectedNodeId && trRef.current && stageRef.current) {
-      const node = stageRef.current.findOne(`#${selectedNodeId}`);
-      if (node) {
-        trRef.current.nodes([node]);
-        trRef.current.getLayer().batchDraw();
+    if (!trRef.current || !stageRef.current) return;
+    const ids = selectedNodeIds.length > 0 ? selectedNodeIds : selectedNodeId ? [selectedNodeId] : [];
+    const konvaNodes: any[] = [];
+    for (const id of ids) {
+      const storeNode = nodes.find((n) => n.id === id);
+      if (storeNode && !storeNode.locked && !storeNode.hidden) {
+        const found = stageRef.current.findOne(`#${id}`);
+        if (found) konvaNodes.push(found);
       }
-    } else if (trRef.current) {
-      trRef.current.nodes([]);
     }
-  }, [selectedNodeId, nodes]);
+    trRef.current.nodes(konvaNodes);
+    trRef.current.getLayer()?.batchDraw();
+  }, [selectedNodeId, selectedNodeIds, nodes]);
 
-  // Keyboard Shortcuts (V, T, @, P, U, L, H, Delete, Enter, Ctrl+C/V/X/D)
+  // Enter opens inline text editor for selected text node (other Studio shortcuts live in TemplateStudio.tsx)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -486,65 +648,17 @@ export function DesignCanvas() {
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
         return;
       }
-
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedNodeId) {
+      if (e.key === 'Enter' && selectedNodeId) {
+        const selectedNode = useDesignStore.getState().nodes.find((n) => n.id === selectedNodeId);
+        if (selectedNode?.type === 'text' && !selectedNode.locked) {
           e.preventDefault();
-          deleteNode(selectedNodeId);
+          setEditingTextId(selectedNodeId);
         }
-      } else if (e.key === 'Enter') {
-        if (selectedNodeId) {
-          const selectedNode = useDesignStore.getState().nodes.find(n => n.id === selectedNodeId);
-          if (selectedNode?.type === 'text') {
-            e.preventDefault();
-            setEditingTextId(selectedNodeId);
-          }
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'C')) {
-        if (selectedNodeId) {
-          e.preventDefault();
-          useDesignStore.getState().copyNode(selectedNodeId);
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'x' || e.key === 'X')) {
-        if (selectedNodeId) {
-          e.preventDefault();
-          useDesignStore.getState().cutNode(selectedNodeId);
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'v' || e.key === 'V')) {
-        e.preventDefault();
-        useDesignStore.getState().pasteNode();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
-        if (selectedNodeId) {
-          e.preventDefault();
-          useDesignStore.getState().duplicateNode(selectedNodeId);
-        }
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === '0' || e.key === 'NumPad0')) {
-        e.preventDefault();
-        fitToCard(stageSize.width, stageSize.height);
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) {
-        e.preventDefault();
-        useDesignStore.getState().triggerZoom('in');
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === '-' || e.key === '_')) {
-        e.preventDefault();
-        useDesignStore.getState().triggerZoom('out');
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        const key = e.key.toLowerCase();
-        if (key === 'v') setActiveTool('select');
-        else if (key === 't') setActiveTool('text');
-        else if (key === '@' || key === '2') setActiveTool('dynamic');
-        else if (key === 'i') window.dispatchEvent(new CustomEvent('trigger-static-image-import'));
-        else if (key === 'p') setActiveTool('photo');
-        else if (key === 'u') setActiveTool('shape');
-        else if (key === 'o') setActiveTool('circle');
-        else if (key === 'l') setActiveTool('arrow');
-        else if (key === 's') window.dispatchEvent(new CustomEvent('trigger-insert-symbol'));
-        else if (key === 'h') setActiveTool('pan');
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedNodeId, deleteNode, setActiveTool, fitToCard, stageSize.width, stageSize.height]);
+  }, [selectedNodeId]);
 
   // Sync back to store purely when user completes a gesture to avoid fast loops
   const syncToStore = (scale: number, pos: {x: number, y: number}) => {
@@ -596,10 +710,21 @@ export function DesignCanvas() {
 
   const handleMouseDown = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
     const evt = e.evt as MouseEvent;
+    const isEmptyOrCard = e.target === e.target.getStage() || e.target.hasName('bg-rect');
+
+    // Shift + Left-drag on empty canvas/card starts marquee multi-selection box
+    if (evt.button === 0 && evt.shiftKey && activeTool === 'select' && isEmptyOrCard) {
+      const stage = e.target.getStage();
+      const ptr = stage?.getPointerPosition();
+      if (stage && ptr) {
+        const cx = (ptr.x - stage.x()) / stage.scaleX();
+        const cy = (ptr.y - stage.y()) / stage.scaleY();
+        setSelectionBox({ startX: cx, startY: cy, curX: cx, curY: cy });
+        return;
+      }
+    }
 
     // Middle click, right click, or empty canvas click when panning/selecting
-    // We only trigger left-click pan if activeTool is pan or select. If it's a drawing tool (text, shape),
-    // left-clicking should draw, NOT pan.
     const canLeftClickPan = activeTool === 'pan' || activeTool === 'select';
     if (evt.button === 1 || evt.button === 2 || (evt.button === 0 && e.target === e.target.getStage() && canLeftClickPan)) {
       setIsPanning(true);
@@ -615,6 +740,17 @@ export function DesignCanvas() {
   };
 
   const handleMouseMove = (e: KonvaEventObject<MouseEvent | TouchEvent>) => {
+    if (selectionBox) {
+      const stage = e.target.getStage();
+      const ptr = stage?.getPointerPosition();
+      if (stage && ptr) {
+        const cx = (ptr.x - stage.x()) / stage.scaleX();
+        const cy = (ptr.y - stage.y()) / stage.scaleY();
+        setSelectionBox((prev) => (prev ? { ...prev, curX: cx, curY: cy } : null));
+      }
+      return;
+    }
+
     if (!isPanning) return;
     const evt = e.evt as MouseEvent;
     const clientX = evt.clientX || (evt as any).touches?.[0]?.clientX || 0;
@@ -633,6 +769,21 @@ export function DesignCanvas() {
   };
 
   const handleMouseUp = () => {
+    if (selectionBox) {
+      const minX = Math.min(selectionBox.startX, selectionBox.curX);
+      const maxX = Math.max(selectionBox.startX, selectionBox.curX);
+      const minY = Math.min(selectionBox.startY, selectionBox.curY);
+      const maxY = Math.max(selectionBox.startY, selectionBox.curY);
+      if (maxX - minX > 4 || maxY - minY > 4) {
+        const matched = nodes
+          .filter((n) => !n.hidden && !n.locked && n.x < maxX && n.x + n.width > minX && n.y < maxY && n.y + n.height > minY)
+          .map((n) => n.id);
+        selectNodes(matched);
+      }
+      setSelectionBox(null);
+      return;
+    }
+
     if (isPanning) {
       setIsPanning(false);
       document.body.style.cursor = 'default';
@@ -689,7 +840,7 @@ export function DesignCanvas() {
       const x = (pointer.x - stage.x()) / scale;
       const y = (pointer.y - stage.y()) / scale;
 
-      const id = `node_${Date.now()}`;
+      const id = createUniqueId('node');
 
       if (activeTool === 'text' || activeTool === 'dynamic') {
         addNode({
@@ -750,6 +901,21 @@ export function DesignCanvas() {
           strokeWidth: 2,
           cornerRadius: 30,
         });
+      } else if (activeTool === 'polygon') {
+        addNode({
+          id,
+          type: 'shape',
+          shapeType: 'polygon',
+          sides: 6,
+          x,
+          y,
+          width: 64,
+          height: 64,
+          rotation: 0,
+          fill: '#2563eb',
+          stroke: '#1e3a8a',
+          strokeWidth: 2,
+        });
       } else if (activeTool === 'arrow') {
         addNode({
           id,
@@ -762,6 +928,7 @@ export function DesignCanvas() {
           points: [0, 0, 100, 0],
           stroke: '#0f172a',
           strokeWidth: 2,
+          arrowEnd: true,
         });
       } else if (activeTool === 'vertical_line') {
         addNode({
@@ -776,6 +943,39 @@ export function DesignCanvas() {
           stroke: '#0f172a',
           strokeWidth: 2,
         });
+      } else if (activeTool === 'barcode') {
+        addNode({
+          id,
+          type: 'barcode',
+          format: 'code128',
+          value: '{{ADM_NO}}',
+          x,
+          y,
+          width: 120,
+          height: 38,
+          rotation: 0,
+          fill: '#0f172a',
+          backgroundColor: '#ffffff',
+          showText: true,
+          fontSize: 8,
+          padding: 3,
+        });
+      } else if (activeTool === 'qr') {
+        addNode({
+          id,
+          type: 'qr',
+          format: 'qr',
+          value: '{{ADM_NO}}',
+          x,
+          y,
+          width: 56,
+          height: 56,
+          rotation: 0,
+          fill: '#0f172a',
+          backgroundColor: '#ffffff',
+          showText: false,
+          padding: 3,
+        });
       }
 
       setActiveTool('select');
@@ -783,10 +983,81 @@ export function DesignCanvas() {
     }
   };
 
+  const handleNodeDragMove = (e: KonvaEventObject<DragEvent>, nodeData: DesignNode) => {
+    if (!snapToGuides) {
+      if (activeSnapLines.length > 0) setActiveSnapLines([]);
+      return;
+    }
+
+    const threshold = 5 / localScale;
+    let x = e.target.x();
+    let y = e.target.y();
+    const w = nodeData.width || 0;
+    const h = nodeData.height || 0;
+
+    const vTargets = [
+      0,
+      cardPixelWidth / 2,
+      cardPixelWidth,
+      ...guidelines.filter((g) => g.orientation === 'vertical').map((g) => g.positionMm * PIXELS_PER_MM),
+    ];
+    const hTargets = [
+      0,
+      cardPixelHeight / 2,
+      cardPixelHeight,
+      ...guidelines.filter((g) => g.orientation === 'horizontal').map((g) => g.positionMm * PIXELS_PER_MM),
+    ];
+
+    const snaps: Array<{ orientation: 'horizontal' | 'vertical'; pos: number }> = [];
+
+    // Check vertical edges/center (left, center, right)
+    let bestVDist = threshold;
+    let snappedX = x;
+    let snapVPos: number | null = null;
+    for (const targetX of vTargets) {
+      for (const anchorOffset of [0, w / 2, w]) {
+        const dist = Math.abs(x + anchorOffset - targetX);
+        if (dist < bestVDist) {
+          bestVDist = dist;
+          snappedX = targetX - anchorOffset;
+          snapVPos = targetX;
+        }
+      }
+    }
+    if (snapVPos !== null) {
+      x = snappedX;
+      e.target.x(x);
+      snaps.push({ orientation: 'vertical', pos: snapVPos });
+    }
+
+    // Check horizontal edges/center (top, middle, bottom)
+    let bestHDist = threshold;
+    let snappedY = y;
+    let snapHPos: number | null = null;
+    for (const targetY of hTargets) {
+      for (const anchorOffset of [0, h / 2, h]) {
+        const dist = Math.abs(y + anchorOffset - targetY);
+        if (dist < bestHDist) {
+          bestHDist = dist;
+          snappedY = targetY - anchorOffset;
+          snapHPos = targetY;
+        }
+      }
+    }
+    if (snapHPos !== null) {
+      y = snappedY;
+      e.target.y(y);
+      snaps.push({ orientation: 'horizontal', pos: snapHPos });
+    }
+
+    setActiveSnapLines(snaps);
+  };
+
   const handleNodeDragEnd = (e: KonvaEventObject<DragEvent>, id: string) => {
+    setActiveSnapLines([]);
     updateNode(id, {
-      x: e.target.x(),
-      y: e.target.y(),
+      x: Math.round(e.target.x() * 10) / 10,
+      y: Math.round(e.target.y() * 10) / 10,
     });
   };
 
@@ -858,7 +1129,7 @@ export function DesignCanvas() {
         const width = Math.min(120, Math.max(30, Math.round(tempImg.naturalWidth / 4)));
         const height = Math.round(width / aspect);
 
-        const id = `img_${Date.now()}`;
+        const id = createUniqueId('img');
         addNode({
           id,
           type: 'image',
@@ -1077,22 +1348,43 @@ export function DesignCanvas() {
             cornerRadius={10}
           />
           {/* Card Surface */}
-          <Rect
-            name="bg-rect"
-            x={0}
-            y={0}
-            width={cardPixelWidth}
-            height={cardPixelHeight}
-            fill="#FFFFFF"
-            stroke="#CBD5E1"
-            strokeWidth={1 / localScale}
-            cornerRadius={10}
-          />
+          {(() => {
+            const activeBg = activeSide === 'front' ? frontBackground : backBackground;
+            const isGradient = activeBg?.type === 'gradient' && Boolean(activeBg.gradientColor);
+            const gradStart = { x: 0, y: 0 };
+            const gradEnd =
+              activeBg?.gradientDirection === 'horizontal'
+                ? { x: cardPixelWidth, y: 0 }
+                : activeBg?.gradientDirection === 'diagonal'
+                ? { x: cardPixelWidth, y: cardPixelHeight }
+                : { x: 0, y: cardPixelHeight };
+            return (
+              <Rect
+                name="bg-rect"
+                x={0}
+                y={0}
+                width={cardPixelWidth}
+                height={cardPixelHeight}
+                fill={isGradient ? undefined : (activeBg?.color || '#FFFFFF')}
+                fillLinearGradientStartPoint={isGradient ? gradStart : undefined}
+                fillLinearGradientEndPoint={isGradient ? gradEnd : undefined}
+                fillLinearGradientColorStops={
+                  isGradient ? [0, activeBg.color || '#FFFFFF', 1, activeBg.gradientColor!] : undefined
+                }
+                stroke="#CBD5E1"
+                strokeWidth={1 / localScale}
+                cornerRadius={10}
+              />
+            );
+          })()}
 
           {/* Render Nodes */}
           {nodes.map((node) => {
+            if (node.hidden) return null;
+
             if (node.type === 'text') {
               const isEditing = editingTextId === node.id;
+              const effectiveFontSize = computeCanvasAutoFitFontSize(node);
               const hasBg = Boolean(node.backgroundColor && node.backgroundColor !== 'transparent');
               const hasBorder = Boolean(node.borderWidth && node.borderWidth > 0 && node.borderColor && node.borderColor !== 'transparent');
               const hasBox = hasBg || hasBorder || Boolean(node.cornerRadius && node.cornerRadius > 0);
@@ -1108,11 +1400,12 @@ export function DesignCanvas() {
                     height={node.height}
                     rotation={node.rotation}
                     opacity={isEditing ? 0 : (node.opacity ?? 1)}
-                    draggable={activeTool === 'select' && !isEditing}
-                    onClick={() => selectNode(node.id)}
-                    onDblClick={() => setEditingTextId(node.id)}
+                    draggable={!node.locked && activeTool === 'select' && !isEditing}
+                    onClick={(e) => selectNode(node.id, e.evt.shiftKey)}
+                    onDblClick={() => !node.locked && setEditingTextId(node.id)}
                     onTap={() => selectNode(node.id)}
-                    onDblTap={() => setEditingTextId(node.id)}
+                    onDblTap={() => !node.locked && setEditingTextId(node.id)}
+                    onDragMove={(e) => handleNodeDragMove(e, node)}
                     onDragEnd={(e) => handleNodeDragEnd(e, node.id)}
                     onTransformEnd={(e) => handleTransformEnd(e, node.id)}
                   >
@@ -1129,11 +1422,12 @@ export function DesignCanvas() {
                       width={node.width}
                       height={node.height}
                       text={node.text}
-                      fontSize={node.fontSize}
+                      fontSize={effectiveFontSize}
                       fontFamily={node.fontFamily}
                       fill={node.fill}
                       align={node.align}
-                      padding={node.padding || 4}
+                      padding={node.padding ?? 4}
+                      wrap={node.wordWrap ? 'word' : 'none'}
                       verticalAlign="middle"
                       fontStyle={
                         node.bold && node.italic
@@ -1163,10 +1457,13 @@ export function DesignCanvas() {
                   height={node.height}
                   rotation={node.rotation}
                   text={node.text}
-                  fontSize={node.fontSize}
+                  fontSize={effectiveFontSize}
                   fontFamily={node.fontFamily}
                   fill={node.fill}
                   align={node.align}
+                  padding={node.padding ?? 4}
+                  wrap={node.wordWrap ? 'word' : 'none'}
+                  verticalAlign="middle"
                   fontStyle={
                     node.bold && node.italic
                       ? 'bold italic'
@@ -1180,11 +1477,12 @@ export function DesignCanvas() {
                   stroke={node.stroke}
                   strokeWidth={node.strokeWidth || 0}
                   opacity={isEditing ? 0 : (node.opacity ?? 1)}
-                  draggable={activeTool === 'select' && !isEditing}
-                  onClick={() => selectNode(node.id)}
-                  onDblClick={() => setEditingTextId(node.id)}
+                  draggable={!node.locked && activeTool === 'select' && !isEditing}
+                  onClick={(e) => selectNode(node.id, e.evt.shiftKey)}
+                  onDblClick={() => !node.locked && setEditingTextId(node.id)}
                   onTap={() => selectNode(node.id)}
-                  onDblTap={() => setEditingTextId(node.id)}
+                  onDblTap={() => !node.locked && setEditingTextId(node.id)}
+                  onDragMove={(e) => handleNodeDragMove(e, node)}
                   onDragEnd={(e) => handleNodeDragEnd(e, node.id)}
                   onTransformEnd={(e) => handleTransformEnd(e, node.id)}
                 />
@@ -1197,55 +1495,137 @@ export function DesignCanvas() {
                   node={node}
                   activeTool={activeTool}
                   onSelect={selectNode}
+                  onDragMove={handleNodeDragMove}
                   onDragEnd={handleNodeDragEnd}
                   onTransformEnd={handleTransformEnd}
                 />
               );
             }
             if (node.type === 'shape') {
-              const isCircle = node.shapeType === 'circle' || node.shapeType === 'ellipse';
+              const shapeNode = node as ShapeNode;
+              if (shapeNode.shapeType === 'polygon') {
+                const sides = Math.max(3, Math.round(shapeNode.sides || 6));
+                const rx = shapeNode.width / 2;
+                const ry = shapeNode.height / 2;
+                const polyPoints: number[] = [];
+                for (let i = 0; i < sides; i++) {
+                  const angle = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
+                  polyPoints.push(rx + rx * Math.cos(angle), ry + ry * Math.sin(angle));
+                }
+                return (
+                  <Line
+                    key={shapeNode.id}
+                    id={shapeNode.id}
+                    x={shapeNode.x}
+                    y={shapeNode.y}
+                    width={shapeNode.width}
+                    height={shapeNode.height}
+                    rotation={shapeNode.rotation}
+                    points={polyPoints}
+                    closed
+                    fill={shapeNode.fill}
+                    stroke={shapeNode.stroke}
+                    strokeWidth={shapeNode.strokeWidth}
+                    opacity={shapeNode.opacity ?? 1}
+                    draggable={!shapeNode.locked && activeTool === 'select'}
+                    onClick={(e) => selectNode(shapeNode.id, e.evt.shiftKey)}
+                    onTap={() => selectNode(shapeNode.id)}
+                    onDragMove={(e) => handleNodeDragMove(e, shapeNode)}
+                    onDragEnd={(e) => handleNodeDragEnd(e, shapeNode.id)}
+                    onTransformEnd={(e) => handleTransformEnd(e, shapeNode.id)}
+                  />
+                );
+              }
+              const isCircle = shapeNode.shapeType === 'circle' || shapeNode.shapeType === 'ellipse';
               return (
                 <Rect
-                  key={node.id}
-                  id={node.id}
-                  x={node.x}
-                  y={node.y}
-                  width={node.width}
-                  height={node.height}
-                  rotation={node.rotation}
-                  fill={node.fill}
-                  stroke={node.stroke}
-                  strokeWidth={node.strokeWidth}
-                  cornerRadius={isCircle ? Math.min(node.width, node.height) / 2 : (node.cornerRadius || 0)}
-                  opacity={node.opacity ?? 1}
-                  draggable={activeTool === 'select'}
-                  onClick={() => selectNode(node.id)}
-                  onTap={() => selectNode(node.id)}
-                  onDragEnd={(e) => handleNodeDragEnd(e, node.id)}
-                  onTransformEnd={(e) => handleTransformEnd(e, node.id)}
+                  key={shapeNode.id}
+                  id={shapeNode.id}
+                  x={shapeNode.x}
+                  y={shapeNode.y}
+                  width={shapeNode.width}
+                  height={shapeNode.height}
+                  rotation={shapeNode.rotation}
+                  fill={shapeNode.fill}
+                  stroke={shapeNode.stroke}
+                  strokeWidth={shapeNode.strokeWidth}
+                  cornerRadius={isCircle ? Math.min(shapeNode.width, shapeNode.height) / 2 : (shapeNode.cornerRadius || 0)}
+                  opacity={shapeNode.opacity ?? 1}
+                  draggable={!shapeNode.locked && activeTool === 'select'}
+                  onClick={(e) => selectNode(shapeNode.id, e.evt.shiftKey)}
+                  onTap={() => selectNode(shapeNode.id)}
+                  onDragMove={(e) => handleNodeDragMove(e, shapeNode)}
+                  onDragEnd={(e) => handleNodeDragEnd(e, shapeNode.id)}
+                  onTransformEnd={(e) => handleTransformEnd(e, shapeNode.id)}
                 />
               );
             }
             if (node.type === 'line') {
+              const lineNode = node as LineNode;
+              if (lineNode.arrowStart || lineNode.arrowEnd) {
+                return (
+                  <Arrow
+                    key={lineNode.id}
+                    id={lineNode.id}
+                    x={lineNode.x}
+                    y={lineNode.y}
+                    points={lineNode.points}
+                    stroke={lineNode.stroke}
+                    fill={lineNode.stroke}
+                    strokeWidth={lineNode.strokeWidth}
+                    pointerLength={Math.max(8, (lineNode.strokeWidth || 2) * 3)}
+                    pointerWidth={Math.max(8, (lineNode.strokeWidth || 2) * 3)}
+                    pointerAtBeginning={Boolean(lineNode.arrowStart)}
+                    pointerAtEnding={Boolean(lineNode.arrowEnd)}
+                    lineCap={lineNode.lineCap}
+                    lineJoin={lineNode.lineJoin}
+                    dash={lineNode.dash}
+                    rotation={lineNode.rotation}
+                    opacity={lineNode.opacity ?? 1}
+                    hitStrokeWidth={Math.max(lineNode.strokeWidth, 10)}
+                    draggable={!lineNode.locked && activeTool === 'select'}
+                    onClick={(e) => selectNode(lineNode.id, e.evt.shiftKey)}
+                    onTap={() => selectNode(lineNode.id)}
+                    onDragMove={(e) => handleNodeDragMove(e, lineNode)}
+                    onDragEnd={(e) => handleNodeDragEnd(e, lineNode.id)}
+                    onTransformEnd={(e) => handleTransformEnd(e, lineNode.id)}
+                  />
+                );
+              }
               return (
                 <Line
+                  key={lineNode.id}
+                  id={lineNode.id}
+                  x={lineNode.x}
+                  y={lineNode.y}
+                  points={lineNode.points}
+                  stroke={lineNode.stroke}
+                  strokeWidth={lineNode.strokeWidth}
+                  lineCap={lineNode.lineCap}
+                  lineJoin={lineNode.lineJoin}
+                  dash={lineNode.dash}
+                  rotation={lineNode.rotation}
+                  opacity={lineNode.opacity ?? 1}
+                  hitStrokeWidth={Math.max(lineNode.strokeWidth, 10)}
+                  draggable={!lineNode.locked && activeTool === 'select'}
+                  onClick={(e) => selectNode(lineNode.id, e.evt.shiftKey)}
+                  onTap={() => selectNode(lineNode.id)}
+                  onDragMove={(e) => handleNodeDragMove(e, lineNode)}
+                  onDragEnd={(e) => handleNodeDragEnd(e, lineNode.id)}
+                  onTransformEnd={(e) => handleTransformEnd(e, lineNode.id)}
+                />
+              );
+            }
+            if (node.type === 'barcode' || node.type === 'qr') {
+              return (
+                <BarcodeNodeRenderer
                   key={node.id}
-                  id={node.id}
-                  x={node.x}
-                  y={node.y}
-                  points={node.points}
-                  stroke={node.stroke}
-                  strokeWidth={node.strokeWidth}
-                  lineCap={node.lineCap}
-                  lineJoin={node.lineJoin}
-                  dash={node.dash}
-                  rotation={node.rotation}
-                  opacity={node.opacity ?? 1}
-                  hitStrokeWidth={Math.max(node.strokeWidth, 10)}
-                  draggable={activeTool === 'select'}
-                  onClick={() => selectNode(node.id)}
-                  onDragEnd={(e) => handleNodeDragEnd(e, node.id)}
-                  onTransformEnd={(e) => handleTransformEnd(e, node.id)}
+                  node={node as BarcodeNode}
+                  activeTool={activeTool}
+                  onSelect={selectNode}
+                  onDragMove={handleNodeDragMove}
+                  onDragEnd={handleNodeDragEnd}
+                  onTransformEnd={handleTransformEnd}
                 />
               );
             }
@@ -1263,9 +1643,10 @@ export function DesignCanvas() {
                   height={iconNode.height}
                   rotation={iconNode.rotation || 0}
                   opacity={iconNode.opacity ?? 1}
-                  draggable={activeTool === 'select'}
-                  onClick={() => selectNode(iconNode.id)}
+                  draggable={!iconNode.locked && activeTool === 'select'}
+                  onClick={(e) => selectNode(iconNode.id, e.evt.shiftKey)}
                   onTap={() => selectNode(iconNode.id)}
+                  onDragMove={(e) => handleNodeDragMove(e, iconNode)}
                   onDragEnd={(e) => handleNodeDragEnd(e, iconNode.id)}
                   onTransformEnd={(e) => handleTransformEnd(e, iconNode.id)}
                 >
@@ -1369,6 +1750,37 @@ export function DesignCanvas() {
               );
             })}
 
+          {/* Active Magnetic Snap Lines */}
+          {activeSnapLines.map((line, i) => (
+            <Line
+              key={`snap_${i}`}
+              points={
+                line.orientation === 'horizontal'
+                  ? [-10000, line.pos, 10000, line.pos]
+                  : [line.pos, -10000, line.pos, 10000]
+              }
+              stroke="#ec4899"
+              strokeWidth={1 / localScale}
+              dash={[3 / localScale, 3 / localScale]}
+              listening={false}
+            />
+          ))}
+
+          {/* Shift+Drag Marquee Multi-Selection Box */}
+          {selectionBox && (
+            <Rect
+              x={Math.min(selectionBox.startX, selectionBox.curX)}
+              y={Math.min(selectionBox.startY, selectionBox.curY)}
+              width={Math.abs(selectionBox.curX - selectionBox.startX)}
+              height={Math.abs(selectionBox.curY - selectionBox.startY)}
+              fill="rgba(37, 99, 235, 0.10)"
+              stroke="#2563eb"
+              strokeWidth={1 / localScale}
+              dash={[4 / localScale, 4 / localScale]}
+              listening={false}
+            />
+          )}
+
           {/* Transformer */}
           <Transformer
             ref={trRef}
@@ -1390,6 +1802,19 @@ export function DesignCanvas() {
           />
         </Layer>
       </Stage>
+
+      {nodes.length === 0 && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-white/95 backdrop-blur border border-slate-200 px-3.5 py-2 rounded-full shadow-lg text-xs text-slate-600">
+          <span>{activeSide === 'back' ? 'Back side is empty.' : 'Blank card canvas.'}</span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('studio-open'))}
+            className="text-blue-600 hover:text-blue-700 font-semibold underline cursor-pointer"
+          >
+            Browse Starter Presets (Ctrl+O)
+          </button>
+        </div>
+      )}
       </div>
     </div>
   );

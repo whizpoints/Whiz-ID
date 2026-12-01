@@ -8,14 +8,16 @@ import {
   AtSign,
   ArrowUpRight,
   Barcode,
+  QrCode,
   Hand,
   Shapes,
   Circle,
+  Hexagon,
   SeparatorVertical,
 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { useDesignStore } from '@/store/useDesignStore';
+import { useDesignStore, createUniqueId } from '@/store/useDesignStore';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -48,7 +50,7 @@ export function LeftToolbox() {
         const width = Math.min(100, Math.max(30, Math.round(tempImg.naturalWidth / 4)));
         const height = Math.round(width / aspect);
 
-        const id = `img_${Date.now()}`;
+        const id = createUniqueId('img');
         addNode({
           id,
           type: 'image',
@@ -122,6 +124,12 @@ export function LeftToolbox() {
         onClick={() => setActiveTool('circle')}
       />
       <ToolButton
+        icon={<Hexagon size={18} />}
+        title="Polygon Shape"
+        active={activeTool === 'polygon'}
+        onClick={() => setActiveTool('polygon')}
+      />
+      <ToolButton
         icon={<Shapes size={18} className="text-emerald-600" />}
         title="Insert Symbol & Dividers (S)"
         onClick={() => window.dispatchEvent(new CustomEvent('trigger-insert-symbol'))}
@@ -140,9 +148,15 @@ export function LeftToolbox() {
       />
       <ToolButton
         icon={<Barcode size={18} />}
-        title="Barcode / QR (B)"
+        title="Code 128 Barcode (B)"
         active={activeTool === 'barcode'}
         onClick={() => setActiveTool('barcode')}
+      />
+      <ToolButton
+        icon={<QrCode size={18} />}
+        title="QR Code (Q)"
+        active={activeTool === 'qr'}
+        onClick={() => setActiveTool('qr')}
       />
       <ToolButton
         icon={<Hand size={18} />}

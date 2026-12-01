@@ -1,10 +1,20 @@
-import type { DesignNode, TextNode, ImageNode, ShapeNode, LineNode, IconNode } from '@/store/useDesignStore';
+import type {
+  DesignNode,
+  TextNode,
+  ImageNode,
+  ShapeNode,
+  LineNode,
+  IconNode,
+  BarcodeNode,
+  CardBackground,
+} from '@/store/useDesignStore';
 import {
   detectFaceRegion,
   calculateIdCardCrop,
   type BoundingBox,
   type CropCoordinates,
 } from './smartPhotoService';
+import { drawBarcodeOrQrOnContext } from './barcodeService';
 
 export interface StudentRecord {
   id: string;
@@ -18,12 +28,17 @@ export interface StudentRecord {
   };
   status?: 'pending' | 'valid' | 'failed';
   failureReason?: string;
+  printCount?: number;
+  lastPrintedAt?: string;
   [key: string]: any;
 }
 
 export interface RenderCardOptions {
   widthPx?: number;      // default 2032 (CR80 86mm at 600 DPI Ultra-HD)
   heightPx?: number;     // default 1276 (CR80 54mm at 600 DPI Ultra-HD)
+  cardWidthMm?: number;  // default 86
+  cardHeightMm?: number; // default 54
+  cardBackground?: CardBackground;
   hideGuides?: boolean;  // default true
   highlightUnmatched?: boolean; // default true
   stretchToFit?: boolean; // default true
@@ -43,7 +58,7 @@ export const CANVAS_PIXELS_PER_MM = 4; // DesignCanvas base scale (344 x 216)
  * Normalizes placeholder key for case-insensitive and trimmed lookup
  */
 export function normalizeKey(key: string): string {
-  return key.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  return key.trim().toLowerCase().replace(/[\s_.-]+/g, '');
 }
 
 /**
@@ -63,16 +78,28 @@ export function findRecordValue(record: StudentRecord | Record<string, any> | un
     }
   }
 
-  // Also check common aliases like NAME, ADM NO, ADM_NO, ADMISSION NUMBER, PHOTO_ID, PHOTOID
-  if (targetKey === 'name' && record.name) return { found: true, value: String(record.name) };
-  if ((targetKey === 'admno' || targetKey === 'adm' || targetKey === 'admissionno' || targetKey === 'admissionnumber') && record.admNo) {
-    return { found: true, value: String(record.admNo) };
-  }
-  if ((targetKey === 'photoid' || targetKey === 'photo' || targetKey === 'photoidno') && (record.photo_id || record.photoId || record.photoid || record.admNo)) {
-    return { found: true, value: String(record.photo_id || record.photoId || record.photoid || record.admNo) };
-  }
+  // Also check common aliases (e.g., NAME/STUD_NAME, ADM_NO/STUDENT_ADM_NO, ASSMENT_NO/ASSESSMENT_NO, D.O.B)
+  const findByAliases = (aliases: Set<string>, directFallback?: unknown): { found: boolean; value: string } | null => {
+    if (!aliases.has(targetKey)) return null;
+    if (directFallback != null && String(directFallback).trim() !== '') {
+      return { found: true, value: String(directFallback) };
+    }
+    for (const [k, v] of Object.entries(record)) {
+      if (aliases.has(normalizeKey(k)) && v != null && String(v).trim() !== '') {
+        return { found: true, value: String(v) };
+      }
+    }
+    return null;
+  };
 
-  return { found: false, value: '' };
+  return (
+    findByAliases(new Set(['name', 'studname', 'studentname', 'fullname']), record.name) ||
+    findByAliases(new Set(['admno', 'adm', 'admissionno', 'admissionnumber', 'studentadmno']), record.admNo) ||
+    findByAliases(new Set(['assessmentno', 'assmentno', 'assessno'])) ||
+    findByAliases(new Set(['dob', 'dateofbirth'])) ||
+    findByAliases(new Set(['photoid', 'photo', 'photoidno']), record.photo_id || record.photoId || record.photoid || record.admNo) ||
+    { found: false, value: '' }
+  );
 }
 
 /**
@@ -246,13 +273,28 @@ export async function renderCardToCanvas(
     }
   }
 
-  // Background base
-  ctx.fillStyle = '#FFFFFF';
+  // Background base (solid or gradient)
+  const bg = options.cardBackground;
+  if (bg && bg.type === 'gradient' && bg.gradientColor) {
+    let grad: CanvasGradient;
+    if (bg.gradientDirection === 'horizontal') {
+      grad = ctx.createLinearGradient(0, 0, targetWidth, 0);
+    } else if (bg.gradientDirection === 'diagonal') {
+      grad = ctx.createLinearGradient(0, 0, targetWidth, targetHeight);
+    } else {
+      grad = ctx.createLinearGradient(0, 0, 0, targetHeight);
+    }
+    grad.addColorStop(0, bg.color || '#FFFFFF');
+    grad.addColorStop(1, bg.gradientColor);
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = bg?.color || '#FFFFFF';
+  }
   ctx.fillRect(0, 0, targetWidth, targetHeight);
 
-  // Design Canvas base coordinate system: CR80 is 86mm x 54mm * 4 px/mm = 344 x 216 px
-  const baseCardWidthPx = CR80_WIDTH_MM * CANVAS_PIXELS_PER_MM; // 344
-  const baseCardHeightPx = CR80_HEIGHT_MM * CANVAS_PIXELS_PER_MM; // 216
+  // Design Canvas base coordinate system: cardWidthMm x cardHeightMm * 4 px/mm (344 x 216 px for CR80)
+  const baseCardWidthPx = (options.cardWidthMm ?? CR80_WIDTH_MM) * CANVAS_PIXELS_PER_MM;
+  const baseCardHeightPx = (options.cardHeightMm ?? CR80_HEIGHT_MM) * CANVAS_PIXELS_PER_MM;
 
   // Exact 1:1 scale mapping from card canvas to output target resolution (never squish or compress)
   const scaleX = targetWidth / baseCardWidthPx;
@@ -298,6 +340,7 @@ export async function renderCardToCanvas(
 
   // Render each node in layer order
   for (const node of nodes) {
+    if (node.hidden) continue;
     const x = node.x * scaleX;
     const y = node.y * scaleY;
     const w = node.width * scaleX;
@@ -328,6 +371,20 @@ export async function renderCardToCanvas(
         } else {
           ctx.arc(w / 2, h / 2, Math.min(radiusX, radiusY), 0, Math.PI * 2);
         }
+      } else if (shape.shapeType === 'polygon') {
+        const sides = Math.max(3, Math.round(shape.sides || 6));
+        const cx = w / 2;
+        const cy = h / 2;
+        const rx = w / 2;
+        const ry = h / 2;
+        for (let i = 0; i < sides; i++) {
+          const angle = -Math.PI / 2 + (i * 2 * Math.PI) / sides;
+          const px = cx + rx * Math.cos(angle);
+          const py = cy + ry * Math.sin(angle);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
       } else {
         const r = (shape.cornerRadius || 0) * Math.min(scaleX, scaleY);
         if (r > 0 && typeof ctx.roundRect === 'function') {
@@ -336,7 +393,9 @@ export async function renderCardToCanvas(
           ctx.rect(0, 0, w, h);
         }
       }
-      ctx.fill();
+      if (shape.fill && shape.fill !== 'transparent') {
+        ctx.fill();
+      }
       if (shape.strokeWidth && shape.strokeWidth > 0 && shape.stroke !== 'transparent') {
         ctx.stroke();
       }
@@ -344,7 +403,9 @@ export async function renderCardToCanvas(
       const line = node as LineNode;
       const points = line.points || [0, 0, line.width, 0];
       ctx.strokeStyle = line.stroke || '#0f172a';
-      ctx.lineWidth = (line.strokeWidth || 2) * Math.min(scaleX, scaleY);
+      ctx.fillStyle = line.stroke || '#0f172a';
+      const scaledStrokeW = (line.strokeWidth || 2) * Math.min(scaleX, scaleY);
+      ctx.lineWidth = scaledStrokeW;
       ctx.lineCap = line.lineCap || 'butt';
       ctx.lineJoin = line.lineJoin || 'miter';
 
@@ -360,6 +421,40 @@ export async function renderCardToCanvas(
         }
       }
       ctx.stroke();
+
+      // Arrowhead helpers
+      const drawArrowHead = (fromX: number, fromY: number, toX: number, toY: number) => {
+        const angle = Math.atan2(toY - fromY, toX - fromX);
+        const headLen = Math.max(8, scaledStrokeW * 3.5);
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(toX, toY);
+        ctx.lineTo(toX - headLen * Math.cos(angle - Math.PI / 6), toY - headLen * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(toX - headLen * Math.cos(angle + Math.PI / 6), toY - headLen * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+
+      if (points.length >= 4) {
+        if (line.arrowEnd) {
+          drawArrowHead(
+            points[points.length - 4] * scaleX,
+            points[points.length - 3] * scaleY,
+            points[points.length - 2] * scaleX,
+            points[points.length - 1] * scaleY
+          );
+        }
+        if (line.arrowStart) {
+          drawArrowHead(
+            points[2] * scaleX,
+            points[3] * scaleY,
+            points[0] * scaleX,
+            points[1] * scaleY
+          );
+        }
+      }
     } else if (node.type === 'image') {
       const imgNode = node as ImageNode;
       const isPhotoPlaceholder = imgNode.isPhotoPlaceholder || imgNode.isDynamic;
@@ -394,7 +489,7 @@ export async function renderCardToCanvas(
           loadedImg.height,
           w,
           h,
-          isPhotoPlaceholder ? 'cover' : (imgNode.fit || 'cover'),
+          imgNode.fit || (isPhotoPlaceholder ? 'cover' : 'contain'),
           adjustments,
           faceBox
         );
@@ -471,13 +566,61 @@ export async function renderCardToCanvas(
         ctx.restore();
       }
 
-      const fontSize = Math.max(8, (textNode.fontSize || 16) * Math.min(scaleX, scaleY));
+      const minScale = Math.min(scaleX, scaleY);
       const rawFontFamily = textNode.fontFamily || 'Inter, sans-serif';
       const fontFamily = rawFontFamily.includes(',')
         ? rawFontFamily
         : `"${rawFontFamily}", Inter, sans-serif`;
       const fontStyle = (textNode.bold && textNode.italic ? 'bold italic' : textNode.bold ? 'bold' : textNode.italic ? 'italic' : '').trim();
+      const align = textNode.align || 'left';
+      const pad = (textNode.padding ?? 4) * minScale;
+      const maxTextWidth = Math.max(8, w - pad * 2);
+      const maxTextHeight = Math.max(8, h - pad * 2);
+      const shouldWrap = Boolean(textNode.wordWrap || interpolated.includes('\n'));
+
+      const computeLines = (textStr: string): string[] => {
+        if (!shouldWrap) return [textStr];
+        const paragraphs = textStr.split(/\r?\n/);
+        const lines: string[] = [];
+        for (const para of paragraphs) {
+          const words = para.split(/\s+/).filter(Boolean);
+          if (words.length === 0) {
+            lines.push('');
+            continue;
+          }
+          let currentLine = words[0];
+          for (let i = 1; i < words.length; i++) {
+            const testLine = `${currentLine} ${words[i]}`;
+            if (ctx.measureText(testLine).width <= maxTextWidth) {
+              currentLine = testLine;
+            } else {
+              lines.push(currentLine);
+              currentLine = words[i];
+            }
+          }
+          lines.push(currentLine);
+        }
+        return lines.length > 0 ? lines : [''];
+      };
+
+      let fontSize = Math.max(8, (textNode.fontSize || 16) * minScale);
+      const minAutoFontSize = Math.max(6, 5 * minScale);
       ctx.font = `${fontStyle ? fontStyle + ' ' : ''}${fontSize}px ${fontFamily}`;
+
+      let lines = computeLines(interpolated);
+      if (textNode.autoFit && fontSize > minAutoFontSize) {
+        while (fontSize > minAutoFontSize) {
+          ctx.font = `${fontStyle ? fontStyle + ' ' : ''}${fontSize}px ${fontFamily}`;
+          lines = computeLines(interpolated);
+          const lineHeight = fontSize * 1.2;
+          const maxMeasuredW = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
+          const totalMeasuredH = lines.length * lineHeight;
+          if (maxMeasuredW <= maxTextWidth && totalMeasuredH <= maxTextHeight) {
+            break;
+          }
+          fontSize = Math.max(minAutoFontSize, fontSize - Math.max(0.5, 0.5 * minScale));
+        }
+      }
 
       // FSD §3.1: If placeholder match is not found, placeholder remains visible,
       // but its text color is changed to red to indicate an error.
@@ -488,8 +631,6 @@ export async function renderCardToCanvas(
       }
 
       ctx.textBaseline = 'middle';
-      const align = textNode.align || 'left';
-      const pad = (textNode.padding ?? 4) * Math.min(scaleX, scaleY);
       let drawX = pad;
       if (align === 'center') {
         ctx.textAlign = 'center';
@@ -502,29 +643,69 @@ export async function renderCardToCanvas(
         drawX = pad;
       }
 
-      const drawY = h / 2;
+      const lineHeight = fontSize * 1.2;
+      const totalBlockHeight = lines.length * lineHeight;
+      const firstLineY = h / 2 - totalBlockHeight / 2 + lineHeight / 2;
 
-      if (textNode.stroke && textNode.strokeWidth && textNode.stroke !== 'transparent') {
-        ctx.strokeStyle = textNode.stroke;
-        ctx.lineWidth = textNode.strokeWidth * Math.min(scaleX, scaleY);
-        ctx.strokeText(interpolated, drawX, drawY);
-      }
+      lines.forEach((lineText, lineIdx) => {
+        const lineY = firstLineY + lineIdx * lineHeight;
 
-      ctx.fillText(interpolated, drawX, drawY);
+        if (textNode.stroke && textNode.strokeWidth && textNode.stroke !== 'transparent') {
+          ctx.strokeStyle = textNode.stroke;
+          ctx.lineWidth = textNode.strokeWidth * minScale;
+          if (align !== 'justify') {
+            ctx.strokeText(lineText, drawX, lineY);
+          }
+        }
 
-      if (textNode.underline) {
-        const textMetrics = ctx.measureText(interpolated);
-        const textWidth = textMetrics.width;
-        let lineX = drawX;
-        if (align === 'center') lineX = drawX - textWidth / 2;
-        else if (align === 'right') lineX = drawX - textWidth;
-        ctx.strokeStyle = ctx.fillStyle;
-        ctx.lineWidth = Math.max(1, fontSize / 12);
-        ctx.beginPath();
-        ctx.moveTo(lineX, drawY + fontSize * 0.55);
-        ctx.lineTo(lineX + textWidth, drawY + fontSize * 0.55);
-        ctx.stroke();
-      }
+        if (align === 'justify' && lineText.trim().includes(' ') && (!shouldWrap || lineIdx < lines.length - 1)) {
+          const words = lineText.trim().split(/\s+/);
+          const totalWordsWidth = words.reduce((acc, word) => acc + ctx.measureText(word).width, 0);
+          if (words.length > 1 && totalWordsWidth < maxTextWidth) {
+            const gap = (maxTextWidth - totalWordsWidth) / (words.length - 1);
+            ctx.textAlign = 'left';
+            let curX = pad;
+            for (const word of words) {
+              if (textNode.stroke && textNode.strokeWidth && textNode.stroke !== 'transparent') {
+                ctx.strokeText(word, curX, lineY);
+              }
+              ctx.fillText(word, curX, lineY);
+              curX += ctx.measureText(word).width + gap;
+            }
+          } else {
+            ctx.textAlign = 'left';
+            ctx.fillText(lineText, pad, lineY);
+          }
+        } else {
+          ctx.fillText(lineText, drawX, lineY);
+        }
+
+        if (textNode.underline) {
+          const textMetrics = ctx.measureText(lineText);
+          const textWidth = textMetrics.width;
+          let lineX = drawX;
+          if (align === 'center') lineX = drawX - textWidth / 2;
+          else if (align === 'right') lineX = drawX - textWidth;
+          ctx.strokeStyle = ctx.fillStyle;
+          ctx.lineWidth = Math.max(1, fontSize / 12);
+          ctx.beginPath();
+          ctx.moveTo(lineX, lineY + fontSize * 0.52);
+          ctx.lineTo(lineX + textWidth, lineY + fontSize * 0.52);
+          ctx.stroke();
+        }
+      });
+    } else if (node.type === 'barcode' || node.type === 'qr') {
+      const bcNode = node as BarcodeNode;
+      drawBarcodeOrQrOnContext(ctx, w, h, {
+        format: bcNode.format || (bcNode.type === 'qr' ? 'qr' : 'code128'),
+        value: bcNode.value || '{{ADM_NO}}',
+        fill: bcNode.fill || '#0f172a',
+        backgroundColor: bcNode.backgroundColor ?? '#ffffff',
+        showText: bcNode.showText ?? true,
+        fontSize: (bcNode.fontSize || 8) * Math.min(scaleX, scaleY),
+        padding: (bcNode.padding ?? 3) * Math.min(scaleX, scaleY),
+        record,
+      });
     } else if (node.type === 'icon') {
       const iconNode = node as IconNode;
       if (iconNode.svgPath) {

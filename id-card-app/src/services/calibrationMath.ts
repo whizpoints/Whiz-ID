@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { gzipSync, gunzipSync, strToU8, strFromU8 } from 'fflate';
 import { wrapPrintHtml } from './printDocumentService';
 import {
   renderCardToCanvas,
@@ -6,9 +7,18 @@ import {
   CR80_HEIGHT_600DPI,
   type StudentRecord,
 } from './cardRenderer';
-import { useDesignStore, type DesignNode } from '@/store/useDesignStore';
+import { useDesignStore, createUniqueId, type DesignNode, type CardBackground } from '@/store/useDesignStore';
 import { useDataStore } from '@/store/useDataStore';
-import { useTrayStore } from '@/store/useTrayStore';
+import brandLogo from '@/assets/logo.png';
+
+function escapeXml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export interface CalibrationProfile {
   id: string;
@@ -18,6 +28,7 @@ export interface CalibrationProfile {
   slot2YCorrection: number; // in mm (adjusts bottom card slot independently)
   scaleX: number;         // Width error correction (mm per 100mm)
   scaleY: number;         // Height error correction (mm per 100mm)
+  preferredPrinter?: string;
 }
 
 export const DEFAULT_CALIBRATION_PROFILE: CalibrationProfile = {
@@ -30,18 +41,71 @@ export const DEFAULT_CALIBRATION_PROFILE: CalibrationProfile = {
   scaleY: 0,
 };
 
-// FSD §3.4 Exact Print Anchors (A4 portrait: 210mm x 297mm)
+/**
+ * Serializes a calibration profile into a compact openable .whizcal binary (gzip-compressed JSON).
+ */
+export function serializeCalibrationFile(profile: CalibrationProfile): Uint8Array {
+  const payload = JSON.stringify({
+    app: 'WhizPoint ID',
+    version: '2.0',
+    type: 'calibration',
+    exportedAt: new Date().toISOString(),
+    profile,
+  });
+  return gzipSync(strToU8(payload), { level: 6 });
+}
+
+/**
+ * Parses a .whizcal file (gzip binary or plain JSON) or WP-CAL share code into a CalibrationProfile.
+ */
+export function parseCalibrationFileInput(raw: string | Uint8Array | ArrayBuffer): CalibrationProfile | null {
+  try {
+    let text: string;
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('WP-CAL:')) {
+        const b64 = trimmed.slice('WP-CAL:'.length);
+        text = decodeURIComponent(escape(atob(b64)));
+      } else {
+        text = trimmed;
+      }
+    } else {
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+      text = strFromU8(isGzip ? gunzipSync(bytes) : bytes);
+    }
+    const parsed = JSON.parse(text);
+    const prof = parsed?.profile || (parsed?.name && typeof parsed?.offsetX === 'number' ? parsed : null);
+    if (!prof || typeof prof.offsetX !== 'number') return null;
+    return {
+      id: String(prof.id || createUniqueId('calib')),
+      name: String(prof.name || 'Imported Tray Profile'),
+      offsetX: Number(prof.offsetX) || 0,
+      offsetY: Number(prof.offsetY) || 0,
+      slot2YCorrection: Number(prof.slot2YCorrection) || 0,
+      scaleX: Number(prof.scaleX) || 0,
+      scaleY: Number(prof.scaleY) || 0,
+      preferredPrinter: prof.preferredPrinter || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Exact PDF Template Anchors matching original production PDF (A4 portrait: 210mm x 297mm)
+// Measured directly from original production template:
+// Left Margin = 31.0mm, Top Margin = 9.0mm, Inter-Card Gap = 9.0mm, Slot 2 Top = 72.0mm
 export const TRAY_ANCHORS = {
   a4WidthMm: 210,
   a4HeightMm: 297,
   cardWidthMm: 86,
   cardHeightMm: 54,
-  interCardGapMm: 31.5,
-  slot1BaseX: 31.8,
-  slot1BaseY: 12.3,
-  // Slot 2 Base = 12.3 + 54 + 31.5 = 97.8 mm
-  slot2BaseX: 31.8,
-  slot2BaseY: 12.3 + 54 + 31.5, // 97.8 mm
+  interCardGapMm: 9.0,
+  slot1BaseX: 31.0,
+  slot1BaseY: 9.0,
+  // Slot 2 Base = 9.0 + 54 + 9.0 = 72.0 mm
+  slot2BaseX: 31.0,
+  slot2BaseY: 9.0 + 54 + 9.0, // 72.0 mm
 };
 
 /**
@@ -74,11 +138,11 @@ export function getCalibratedCardBounds(profile: CalibrationProfile = DEFAULT_CA
 }
 
 export interface CalibrationWizardMeasurements {
-  measuredSlot1X: number;     // Measured distance from left edge of sheet to Slot 1 left edge (expected 31.8mm)
-  measuredSlot1Y: number;     // Measured distance from top edge of sheet to Slot 1 top edge (expected 12.3mm)
+  measuredSlot1X: number;     // Measured distance from left edge of sheet to Slot 1 left edge (expected 31.0mm)
+  measuredSlot1Y: number;     // Measured distance from top edge of sheet to Slot 1 top edge (expected 9.0mm)
   measuredWidth100: number;   // Measured width of the 100mm test square
   measuredHeight100: number;  // Measured height of the 100mm test square
-  measuredSlot2Y: number;     // Measured distance from top edge of sheet to Slot 2 top edge (expected 97.8mm)
+  measuredSlot2Y: number;     // Measured distance from top edge of sheet to Slot 2 top edge (expected 72.0mm)
 }
 
 /**
@@ -89,7 +153,7 @@ export function calculateCalibrationFromWizard(
   currentProfile?: Partial<CalibrationProfile>
 ): CalibrationProfile {
   // Deviation = Expected - Measured
-  // If user measured 33.8mm but expected 31.8mm, it printed 2mm too far to the right,
+  // If user measured 33.0mm but expected 31.0mm, it printed 2mm too far to the right,
   // so offsetX should be shifted by -2mm.
   const deltaX = TRAY_ANCHORS.slot1BaseX - measurements.measuredSlot1X;
   const deltaY = TRAY_ANCHORS.slot1BaseY - measurements.measuredSlot1Y;
@@ -99,26 +163,30 @@ export function calculateCalibrationFromWizard(
   const scaleY = 100 - measurements.measuredHeight100;
 
   // Slot 2 independent vertical error
-  // Expected Slot 2 Y is 97.8mm.
-  // With the calculated deltaY applied, the corrected Slot 2 would be at: 97.8 + deltaY
+  // Expected Slot 2 Y is 72.0mm.
+  // With the calculated deltaY applied, the corrected Slot 2 would be at: 72.0 + deltaY
   // If measured is measuredSlot2Y, the difference is the slot 2 correction
   const expectedSlot2WithDeltaY = TRAY_ANCHORS.slot2BaseY + deltaY;
   const slot2YCorrection = expectedSlot2WithDeltaY - measurements.measuredSlot2Y;
 
   return {
-    id: currentProfile?.id || `calib_${Date.now()}`,
+    id: currentProfile?.id || createUniqueId('calib'),
     name: currentProfile?.name || 'Calibrated Epson Tray',
     offsetX: Number(deltaX.toFixed(2)),
     offsetY: Number(deltaY.toFixed(2)),
     slot2YCorrection: Number(slot2YCorrection.toFixed(2)),
     scaleX: Number(scaleX.toFixed(2)),
     scaleY: Number(scaleY.toFixed(2)),
+    preferredPrinter: currentProfile?.preferredPrinter,
   };
 }
 
 export interface GenerateCalibrationPageOptions {
   profile?: CalibrationProfile;
   nodes?: DesignNode[];
+  cardBackground?: CardBackground;
+  cardWidthMm?: number;
+  cardHeightMm?: number;
   slot1Record?: StudentRecord | Record<string, any>;
   slot2Record?: StudentRecord | Record<string, any>;
   batchName?: string;
@@ -131,17 +199,26 @@ export interface GenerateCalibrationPageOptions {
 export async function generateCalibrationTestSheetPdf(
   options: GenerateCalibrationPageOptions = {}
 ): Promise<{ doc: jsPDF; printHtml: string }> {
-  const profile =
-    options.profile ||
-    useTrayStore.getState().profiles.find((p) => p.id === useTrayStore.getState().activeProfileId) ||
-    DEFAULT_CALIBRATION_PROFILE;
+  let profile = options.profile;
+  if (!profile) {
+    const { useTrayStore } = await import('@/store/useTrayStore');
+    const trayState = useTrayStore.getState();
+    profile =
+      trayState.profiles.find((p) => p.id === trayState.activeProfileId) ||
+      DEFAULT_CALIBRATION_PROFILE;
+  }
 
-  const designNodes = options.nodes || useDesignStore.getState().nodes;
+  const designState = useDesignStore.getState();
+  const designNodes =
+    options.nodes || (designState.frontNodes.length > 0 ? designState.frontNodes : designState.nodes);
+  const designBackground = options.cardBackground || designState.frontBackground;
+  const designWidthMm = options.cardWidthMm || designState.cardWidth;
+  const designHeightMm = options.cardHeightMm || designState.cardHeight;
   const batchName =
     options.batchName ||
     useDataStore.getState().batches.find((b) => b.id === useDataStore.getState().activeBatchId)?.name ||
     'Standard Batch';
-  const templateName = options.templateName || useDesignStore.getState().templateName || 'CR80 ID Card Template';
+  const templateName = options.templateName || designState.templateName || 'CR80 ID Card Template';
 
   const dataRows = useDataStore.getState().rows.filter((r) => r.status !== 'failed');
   const slot1Record = options.slot1Record || dataRows[0] || {
@@ -580,6 +657,9 @@ function renderExecutiveSampleCard(
       const canvas1 = await renderCardToCanvas(designNodes, slot1Record, {
         widthPx: CR80_WIDTH_600DPI,
         heightPx: CR80_HEIGHT_600DPI,
+        cardWidthMm: designWidthMm,
+        cardHeightMm: designHeightMm,
+        cardBackground: designBackground,
         hideGuides: true,
         highlightUnmatched: false,
       });
@@ -604,15 +684,12 @@ function renderExecutiveSampleCard(
   doc.roundedRect(slot1.x, slot1.y, slot1.width, slot1.height, 2.5, 2.5, 'S');
   doc.setLineDashPattern([], 0);
 
-  // Slot 1 Header Label
+  // Slot 1 Header Label (placed inside open margin when Slot 1 sits near top edge)
+  const slot1LabelY = slot1.y >= 16 ? slot1.y - 7 : Math.max(3.5, slot1.y - 5.5);
   doc.setFont('Helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(7.5);
   doc.setTextColor(30, 41, 59);
-  doc.text('TRAY SLOT 1 — TOP CARD', slot1.x, slot1.y - 7);
-  doc.setFont('Helvetica', 'normal');
-  doc.setFontSize(6.5);
-  doc.setTextColor(100, 116, 139);
-  doc.text(`Anchor: (${slot1.x.toFixed(1)}mm, ${slot1.y.toFixed(1)}mm)  |  Size: ${slot1.width.toFixed(1)} × ${slot1.height.toFixed(1)} mm`, slot1.x, slot1.y - 4);
+  doc.text(`SLOT 1 (${slot1.x.toFixed(1)}, ${slot1.y.toFixed(1)}mm)`, slot1.x, slot1LabelY);
 
   // 2. Render Slot 2 Card (Template + Record, or Executive Sample Staff Card)
   let card2DataUrl: string | null = null;
@@ -621,6 +698,9 @@ function renderExecutiveSampleCard(
       const canvas2 = await renderCardToCanvas(designNodes, slot2Record, {
         widthPx: CR80_WIDTH_600DPI,
         heightPx: CR80_HEIGHT_600DPI,
+        cardWidthMm: designWidthMm,
+        cardHeightMm: designHeightMm,
+        cardBackground: designBackground,
         hideGuides: true,
         highlightUnmatched: false,
       });
@@ -645,15 +725,15 @@ function renderExecutiveSampleCard(
   doc.roundedRect(slot2.x, slot2.y, slot2.width, slot2.height, 2.5, 2.5, 'S');
   doc.setLineDashPattern([], 0);
 
-  // Slot 2 Header Label
+  // Slot 2 Footer Label (placed below Slot 2 to keep the 8.5mm inter-card gap uncluttered)
   doc.setFont('Helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(30, 41, 59);
-  doc.text('TRAY SLOT 2 — BOTTOM CARD', slot2.x, slot2.y - 7);
+  doc.text('TRAY SLOT 2 — BOTTOM CARD', slot2.x, slot2.y + slot2.height + 6);
   doc.setFont('Helvetica', 'normal');
   doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
-  doc.text(`Anchor: (${slot2.x.toFixed(1)}mm, ${slot2.y.toFixed(1)}mm)  |  Correction: ${profile.slot2YCorrection >= 0 ? '+' : ''}${profile.slot2YCorrection.toFixed(1)} mm`, slot2.x, slot2.y - 4);
+  doc.text(`Anchor: (${slot2.x.toFixed(1)}mm, ${slot2.y.toFixed(1)}mm)  |  Correction: ${profile.slot2YCorrection >= 0 ? '+' : ''}${profile.slot2YCorrection.toFixed(1)} mm`, slot2.x, slot2.y + slot2.height + 9.5);
 
   // 3. Right Column: Metadata, Offsets, 100mm Precision Gauge, and Instructions
   const rcX = 126;
@@ -670,7 +750,7 @@ function renderExecutiveSampleCard(
   try {
     const logoImg = new Image();
     logoImg.crossOrigin = 'anonymous';
-    logoImg.src = '/logo.png';
+    logoImg.src = brandLogo;
     await new Promise<void>((resolve) => {
       logoImg.onload = () => resolve();
       logoImg.onerror = () => resolve();
@@ -870,18 +950,17 @@ function renderExecutiveSampleCard(
       <rect x="6" y="6" width="${a4W - 12}" height="${a4H - 12}" fill="none" stroke="#e2e8f0" stroke-width="0.3" />
 
       <!-- Slot 1 -->
-      <text x="${slot1.x}" y="${slot1.y - 7}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="2.8" fill="#1e293b">TRAY SLOT 1 — TOP CARD</text>
-      <text x="${slot1.x}" y="${slot1.y - 4}" font-family="Helvetica, Arial, sans-serif" font-size="2.3" fill="#64748b">Anchor: (${slot1.x.toFixed(1)}mm, ${slot1.y.toFixed(1)}mm)  |  Size: ${slot1.width.toFixed(1)} × ${slot1.height.toFixed(1)} mm</text>
+      <text x="${slot1.x}" y="${slot1.y >= 16 ? slot1.y - 7 : Math.max(3.5, slot1.y - 5.5)}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="2.6" fill="#1e293b">SLOT 1 (${slot1.x.toFixed(1)}, ${slot1.y.toFixed(1)}mm)</text>
       <image href="${card1DataUrl}" x="${slot1.x}" y="${slot1.y}" width="${slot1.width}" height="${slot1.height}" preserveAspectRatio="none" />
       <rect x="${slot1.x}" y="${slot1.y}" width="${slot1.width}" height="${slot1.height}" rx="2.5" ry="2.5" fill="none" stroke="#dc2626" stroke-width="0.3" stroke-dasharray="1.5,1.5" />
       ${svgRulers(slot1.x, slot1.y, slot1.width, slot1.height)}
 
       <!-- Slot 2 -->
-      <text x="${slot2.x}" y="${slot2.y - 7}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="2.8" fill="#1e293b">TRAY SLOT 2 — BOTTOM CARD</text>
-      <text x="${slot2.x}" y="${slot2.y - 4}" font-family="Helvetica, Arial, sans-serif" font-size="2.3" fill="#64748b">Anchor: (${slot2.x.toFixed(1)}mm, ${slot2.y.toFixed(1)}mm)  |  Correction: ${profile.slot2YCorrection >= 0 ? '+' : ''}${profile.slot2YCorrection.toFixed(1)} mm</text>
       <image href="${card2DataUrl}" x="${slot2.x}" y="${slot2.y}" width="${slot2.width}" height="${slot2.height}" preserveAspectRatio="none" />
       <rect x="${slot2.x}" y="${slot2.y}" width="${slot2.width}" height="${slot2.height}" rx="2.5" ry="2.5" fill="none" stroke="#dc2626" stroke-width="0.3" stroke-dasharray="1.5,1.5" />
       ${svgRulers(slot2.x, slot2.y, slot2.width, slot2.height)}
+      <text x="${slot2.x}" y="${slot2.y + slot2.height + 6}" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="2.8" fill="#1e293b">TRAY SLOT 2 — BOTTOM CARD</text>
+      <text x="${slot2.x}" y="${slot2.y + slot2.height + 9.5}" font-family="Helvetica, Arial, sans-serif" font-size="2.3" fill="#64748b">Anchor: (${slot2.x.toFixed(1)}mm, ${slot2.y.toFixed(1)}mm)  |  Correction: ${profile.slot2YCorrection >= 0 ? '+' : ''}${profile.slot2YCorrection.toFixed(1)} mm</text>
 
       <!-- Right Column: Header Box -->
       <rect x="${rcX}" y="10" width="${rcW}" height="46" rx="3" ry="3" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.3" />
@@ -889,10 +968,10 @@ function renderExecutiveSampleCard(
       <text x="${rcX + rcW - 11}" y="21" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="2.5" fill="#ffffff" text-anchor="middle">WP</text>
       <text x="${rcX + 5}" y="18" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="3.8" fill="#0f172a">WhizPoint ID Studio</text>
       <text x="${rcX + 5}" y="24" font-family="Helvetica, Arial, sans-serif" font-weight="bold" font-size="3.0" fill="#2563eb">Epson Tray Hardware Calibration</text>
-      <text x="${rcX + 5}" y="31" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Profile: ${profile.name}</text>
-      <text x="${rcX + 5}" y="36" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Template: ${templateName.slice(0, 28)}</text>
-      <text x="${rcX + 5}" y="41" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Batch: ${batchName.slice(0, 28)}</text>
-      <text x="${rcX + 5}" y="46" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Date: ${currentDate}</text>
+      <text x="${rcX + 5}" y="31" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Profile: ${escapeXml(profile.name)}</text>
+      <text x="${rcX + 5}" y="36" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Template: ${escapeXml(templateName.slice(0, 28))}</text>
+      <text x="${rcX + 5}" y="41" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Batch: ${escapeXml(batchName.slice(0, 28))}</text>
+      <text x="${rcX + 5}" y="46" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Date: ${escapeXml(currentDate)}</text>
 
       <!-- Right Column: Settings Box -->
       <rect x="${rcX}" y="60" width="${rcW}" height="58" rx="3" ry="3" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.3" />
@@ -930,7 +1009,7 @@ function renderExecutiveSampleCard(
 
   const printHtml = wrapPrintHtml(
     `<div class="print-page">${calibrationSvg}</div>`,
-    `WhizPoint ID - Calibration Sheet (${profile.name})`
+    `WhizPoint ID - Calibration Sheet (${escapeXml(profile.name)})`
   );
 
   return { doc, printHtml };

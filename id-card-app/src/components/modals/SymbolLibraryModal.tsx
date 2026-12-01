@@ -17,7 +17,7 @@ import {
   saveCustomSymbol,
   deleteCustomSymbol,
 } from '@/services/symbolLibrary';
-import { useDesignStore, type IconNode } from '@/store/useDesignStore';
+import { useDesignStore, createUniqueId, type IconNode } from '@/store/useDesignStore';
 
 interface SymbolLibraryModalProps {
   isOpen: boolean;
@@ -39,7 +39,7 @@ const PRESET_COLORS = [
 ];
 
 function generateIconId(): string {
-  return `icon_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  return createUniqueId('icon');
 }
 
 export function SymbolLibraryModal({ isOpen, onClose }: SymbolLibraryModalProps) {
@@ -53,6 +53,7 @@ export function SymbolLibraryModal({ isOpen, onClose }: SymbolLibraryModalProps)
   const [selectedColor, setSelectedColor] = useState('#000000');
   const [customHex, setCustomHex] = useState('#000000');
   const [symbolsVersion, setSymbolsVersion] = useState(0); // For re-rendering after add/delete
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   // Custom SVG creator state
   const [customName, setCustomName] = useState('');
@@ -143,7 +144,7 @@ export function SymbolLibraryModal({ isOpen, onClose }: SymbolLibraryModalProps)
     const startX = Math.max(10, Math.round((cardPxWidth - totalWidth) / 2));
 
     const leftWingId = generateIconId();
-    const textId = `node_title_${Date.now()}`;
+    const textId = createUniqueId('node_title');
     const rightWingId = generateIconId();
 
     addNode({
@@ -307,9 +308,13 @@ export function SymbolLibraryModal({ isOpen, onClose }: SymbolLibraryModalProps)
 
   const handleDeleteCustom = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (confirm('Delete this custom symbol?')) {
+    if (pendingDeleteId === id) {
       deleteCustomSymbol(id);
       setSymbolsVersion((v) => v + 1);
+      setPendingDeleteId(null);
+    } else {
+      setPendingDeleteId(id);
+      setTimeout(() => setPendingDeleteId((curr) => (curr === id ? null : curr)), 3000);
     }
   };
 
@@ -693,10 +698,14 @@ export function SymbolLibraryModal({ isOpen, onClose }: SymbolLibraryModalProps)
                       {isCustom && (
                         <button
                           onClick={(e) => handleDeleteCustom(e, symbol.id)}
-                          className="absolute top-2 right-2 p-1 text-slate-300 hover:text-red-500 rounded-md transition-colors"
-                          title="Delete custom symbol"
+                          className={`absolute top-2 right-2 p-1 rounded-md transition-colors ${
+                            pendingDeleteId === symbol.id
+                              ? 'bg-red-600 text-white text-[9px] font-bold px-1.5'
+                              : 'text-slate-300 hover:text-red-500'
+                          }`}
+                          title={pendingDeleteId === symbol.id ? 'Click again to confirm delete' : 'Delete custom symbol'}
                         >
-                          <Trash2 size={13} />
+                          {pendingDeleteId === symbol.id ? 'Confirm?' : <Trash2 size={13} />}
                         </button>
                       )}
 

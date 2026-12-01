@@ -1,48 +1,55 @@
 import { Maximize, Minus, X } from 'lucide-react';
 import brandLogo from '@/assets/logo.png';
+import brandFavicon from '@/assets/favicon.ico';
+import { useDesignStore } from '@/store/useDesignStore';
+import { useBrandingStore } from '@/store/useBrandingStore';
 
 const triggerIpc = (channel: 'window-minimize' | 'window-maximize' | 'window-close') => {
-  if (typeof window !== 'undefined') {
-    if (window.electronAPI) {
-      if (channel === 'window-minimize') window.electronAPI.windowMinimize();
-      else if (channel === 'window-maximize') window.electronAPI.windowMaximize();
-      else if (channel === 'window-close') window.electronAPI.windowClose();
-      return;
-    }
-    try {
-      // @ts-ignore
-      if (window.require) {
-        // @ts-ignore
-        const { ipcRenderer } = window.require('electron');
-        ipcRenderer.send(channel);
-        return;
-      }
-    } catch (e) {
-      console.warn('Electron IPC error', e);
-    }
+  if (typeof window !== 'undefined' && window.electronAPI) {
+    if (channel === 'window-minimize') window.electronAPI.windowMinimize();
+    else if (channel === 'window-maximize') window.electronAPI.windowMaximize();
+    else if (channel === 'window-close') window.electronAPI.windowClose();
   }
-  console.log(`Window control ${channel} invoked outside Electron`);
 };
 
 export function FramelessBar() {
+  const currentFilePath = useDesignStore((s) => s.currentFilePath);
+  const templateName = useDesignStore((s) => s.templateName);
+  const isDirty = useDesignStore((s) => s.isDirty);
+  const businessName = useBrandingStore((s) => s.businessName);
+  const logoDataUrl = useBrandingStore((s) => s.logoDataUrl);
+
+  const activeFileLabel = currentFilePath
+    ? currentFilePath.split(/[\\/]/).pop()
+    : templateName;
+
   return (
     <div className="h-8 bg-slate-100/90 border-b border-slate-200/80 backdrop-blur flex items-center justify-between px-3 text-slate-700 drag-region select-none w-full z-50 relative">
-      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 min-w-0">
         <img
-          src={brandLogo}
-          alt="WhizPoint ID"
-          className="w-4 h-4 object-contain rounded-xs"
+          src={logoDataUrl || brandLogo}
+          alt={businessName || 'WhizPoint ID'}
+          className="w-4 h-4 object-contain rounded-xs shrink-0"
           onError={(e) => {
             const target = e.currentTarget;
-            if (!target.src.endsWith('favicon.ico')) {
-              target.src = '/favicon.ico';
+            if (target.src !== brandFavicon) {
+              target.src = brandFavicon;
             }
           }}
         />
-        <span className="tracking-tight font-bold text-slate-900">WhizPoint</span>
-        <span className="text-[11px] font-bold text-blue-600">ID</span>
-        <span className="text-[10px] bg-blue-100 text-blue-700 font-medium px-1.5 py-0.2 rounded-full border border-blue-200/60 ml-1">
+        <span className="tracking-tight font-bold text-slate-900 truncate">
+          {businessName || 'WhizPoint ID'}
+        </span>
+        <span className="text-[10px] bg-blue-100 text-blue-700 font-medium px-1.5 py-0.2 rounded-full border border-blue-200/60 shrink-0">
           v1.4.6
+        </span>
+        <span className="text-slate-300 mx-0.5">—</span>
+        <span
+          className="text-[11px] font-medium text-slate-500 truncate max-w-[320px]"
+          title={currentFilePath || templateName}
+        >
+          {activeFileLabel}
+          {isDirty ? ' *' : ''}
         </span>
       </div>
 

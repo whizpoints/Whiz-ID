@@ -9,11 +9,103 @@ export interface DocumentOutputResult {
   isElectron: boolean;
 }
 
+export interface PdfBrandingFooter {
+  businessName?: string;
+  taglineOrContact?: string;
+  logoDataUrl?: string | null;
+  showFooter?: boolean;
+}
+
+export interface PdfWatermarkOptions {
+  enabled: boolean;
+  text: string;
+  opacity?: number;
+}
+
+/**
+ * Formats a real-time human-readable timestamp (date + HH:MM:SS) at generation time.
+ */
+export function formatRealTimeTimestamp(date: Date = new Date()): string {
+  const datePart = date.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timePart = date.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  return `${datePart}, ${timePart}`;
+}
+
+/**
+ * Assigns a guaranteed unique filename for every PDF export/download.
+ */
+export function buildUniquePdfFilename(baseName: string, kindSuffix: string, date: Date = new Date()): string {
+  const safeBase = (baseName || 'Document').replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 48);
+  const safeKind = (kindSuffix || 'Export').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mi = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  return `${safeBase}_${safeKind}_${yyyy}${mm}${dd}_${hh}${mi}${ss}_${rand}.pdf`;
+}
+
+/**
+ * Draws an optional diagonal translucent watermark on the current A4 page in jsPDF.
+ */
+export function drawPdfWatermark(
+  doc: jsPDF,
+  text: string,
+  opacity: number = 0.14
+): void {
+  const cleanText = (text || '').trim();
+  if (!cleanText) return;
+
+  const docAny = doc as any;
+  const clamped = Math.max(0.05, Math.min(0.45, opacity));
+  let usedGState = false;
+
+  try {
+    if (typeof docAny.saveGraphicsState === 'function' && typeof docAny.GState === 'function') {
+      docAny.saveGraphicsState();
+      docAny.setGState(new docAny.GState({ opacity: clamped }));
+      doc.setTextColor(71, 85, 105);
+      usedGState = true;
+    }
+  } catch {
+    usedGState = false;
+  }
+
+  if (!usedGState) {
+    // Soft gray fallback if GState is unavailable
+    const tone = Math.round(255 - clamped * 210);
+    doc.setTextColor(tone, tone, Math.min(255, tone + 8));
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(cleanText.length > 26 ? 26 : 34);
+  doc.text(cleanText, 105, 152, { align: 'center', angle: 38 });
+
+  if (usedGState && typeof docAny.restoreGraphicsState === 'function') {
+    try {
+      docAny.restoreGraphicsState();
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
  * Wraps printable page elements in a zero-margin, exact-dimension HTML container
  * optimized for Chromium Skia direct physical print spooling.
  */
-export function wrapPrintHtml(pagesHtml: string, title: string = 'WhizPoint ID Print'): string {
+export function wrapPrintHtml(pagesHtml: string, title: string = 'ID Print Document'): string {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -61,8 +153,7 @@ export function wrapPrintHtml(pagesHtml: string, title: string = 'WhizPoint ID P
 }
 
 /**
- * Prepares and saves a jsPDF document for print production or review,
- * ensuring WhizPoint ID identity and branding across Electron and Web.
+ * Prepares and saves a jsPDF document for print production or review.
  */
 export async function preparePdfDocument(
   doc: jsPDF,
@@ -80,7 +171,6 @@ export async function preparePdfDocument(
     try {
       const arrayBuffer = doc.output('arraybuffer');
       const uint8 = new Uint8Array(arrayBuffer);
-      // Fast chunked conversion to base64 for IPC transport (prevents UI freeze on multi-MB PDFs)
       const CHUNK_SIZE = 0x8000;
       let binary = '';
       const len = uint8.length;
@@ -98,12 +188,11 @@ export async function preparePdfDocument(
     }
   }
 
-  // Store in sessionStorage so branded preview can access it
   try {
     sessionStorage.setItem('whiz_active_pdf', blobUrl);
     sessionStorage.setItem('whiz_active_pdf_name', filename);
-  } catch (e) {
-    console.warn('sessionStorage write error', e);
+  } catch {
+    // ignore
   }
 
   return {
@@ -117,11 +206,37 @@ export async function preparePdfDocument(
 }
 
 /**
+ * Lets the user save the generated PDF directly to any folder on their PC in Electron,
+ * or triggers browser download fallback.
+ */
+export async function savePdfDocumentToDisk(result: DocumentOutputResult): Promise<string | null> {
+  if (result.isElectron && window.electronAPI?.showSaveDialog && result.base64Data) {
+    const res = await window.electronAPI.showSaveDialog({
+      title: 'Save PDF Document',
+      defaultPath: result.filename,
+      filters: [{ name: 'PDF Document (*.pdf)', extensions: ['pdf'] }],
+    });
+    if (!res.canceled && res.filePath) {
+      if (window.electronAPI.writeFileBase64) {
+        await window.electronAPI.writeFileBase64(res.filePath, result.base64Data);
+      }
+      return res.filePath;
+    }
+    return null;
+  }
+
+  const a = document.createElement('a');
+  a.href = result.blobUrl;
+  a.download = result.filename;
+  a.click();
+  return result.filename;
+}
+
+/**
  * Opens the generated PDF using the operating system's default PDF viewer in Electron,
- * or directly in the browser tab (no secondary Electron pop-up windows).
+ * or directly in the browser tab.
  */
 export async function openPdfDocument(result: DocumentOutputResult): Promise<void> {
-  // If running in Electron and we have a native file path, open via OS shell default viewer
   if (result.isElectron && result.filePath && window.electronAPI?.openPath) {
     try {
       await window.electronAPI.openPath(result.filePath);
@@ -131,7 +246,6 @@ export async function openPdfDocument(result: DocumentOutputResult): Promise<voi
     }
   }
 
-  // Web or browser tab fallback: Open the blob directly in user's browser
   window.open(result.blobUrl, '_blank');
 }
 
@@ -157,11 +271,7 @@ export async function getAvailablePrinters(): Promise<
 }
 
 /**
- * Triggers direct physical printing of the document:
- * - In Electron: Prioritizes htmlContent to guarantee full Chromium Skia rendering without blank pages.
- * - With printerName + silent: true -> prints directly to the printer with zero dialogs and zero warnings.
- * - Without silent -> opens system printer selection dialog.
- * - In Browser -> Prints directly via hidden iframe without opening pop-ups.
+ * Triggers direct physical printing of the document.
  */
 export async function triggerDirectPrint(
   result: DocumentOutputResult,
@@ -169,7 +279,6 @@ export async function triggerDirectPrint(
 ): Promise<{ success: boolean; failureReason?: string }> {
   if (result.isElectron && window.electronAPI?.printPdf) {
     try {
-      // Prioritize htmlContent so Electron loads HTML directly, rendering images & vectors with 100% fidelity
       const target = result.htmlContent || result.filePath || result.base64Data;
       if (target) {
         return await window.electronAPI.printPdf(target, options);
@@ -180,7 +289,6 @@ export async function triggerDirectPrint(
     }
   }
 
-  // Web fallback: Use hidden iframe if htmlContent available, or open blob
   if (typeof window !== 'undefined' && result.htmlContent) {
     try {
       const iframe = document.createElement('iframe');

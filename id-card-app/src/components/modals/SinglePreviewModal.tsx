@@ -10,6 +10,7 @@ import {
 } from '@/services/cardRenderer';
 import { ChevronLeft, ChevronRight, Edit3, Download, X, AlertCircle } from 'lucide-react';
 import { EditRecordModal } from './EditRecordModal';
+import { useBrandingStore } from '@/store/useBrandingStore';
 
 interface SinglePreviewModalProps {
   isOpen: boolean;
@@ -36,14 +37,32 @@ export function SinglePreviewModal({
   const [isRendering, setIsRendering] = useState(false);
 
   const nodes = useDesignStore((state) => state.nodes);
+  const frontBackground = useDesignStore((state) => state.frontBackground);
+  const cardWidth = useDesignStore((state) => state.cardWidth);
+  const cardHeight = useDesignStore((state) => state.cardHeight);
   const savedTemplates = useDesignStore((state) => state.savedTemplates);
   const batches = useDataStore((state) => state.batches);
   const activeBatchId = useDataStore((state) => state.activeBatchId);
+  const businessName = useBrandingStore((s) => s.businessName);
+  const taglineOrContact = useBrandingStore((s) => s.taglineOrContact);
+  const logoDataUrl = useBrandingStore((s) => s.logoDataUrl);
   const activeBatch = batches.find((b) => b.id === activeBatchId);
+  const matchedTemplate = activeBatch?.templateId
+    ? savedTemplates.find((t) => t.id === activeBatch.templateId)
+    : undefined;
   const effectiveNodes =
-    activeBatch?.templateId && savedTemplates.find((t) => t.id === activeBatch.templateId)?.nodes?.length
-      ? savedTemplates.find((t) => t.id === activeBatch.templateId)!.nodes
+    matchedTemplate?.nodes?.length
+      ? matchedTemplate.nodes
       : nodes;
+  const effectiveCardWidth = matchedTemplate?.cardWidth || cardWidth;
+  const effectiveCardHeight = matchedTemplate?.cardHeight || cardHeight;
+  const effectiveCardBackground = matchedTemplate?.frontBackground || frontBackground;
+
+  useEffect(() => {
+    Promise.resolve().then(() => {
+      setCurrentIndex(initialIndex);
+    });
+  }, [initialIndex, isOpen]);
 
   const activeRecord = rows[currentIndex] || rows[0];
 
@@ -58,6 +77,9 @@ export function SinglePreviewModal({
         const canvas = await renderCardToCanvas(effectiveNodes, activeRecord, {
           widthPx: CR80_WIDTH_600DPI,
           heightPx: CR80_HEIGHT_600DPI,
+          cardWidthMm: effectiveCardWidth,
+          cardHeightMm: effectiveCardHeight,
+          cardBackground: effectiveCardBackground,
           hideGuides: true,
           highlightUnmatched: true,
         });
@@ -78,7 +100,7 @@ export function SinglePreviewModal({
     return () => {
       isCancelled = true;
     };
-  }, [currentIndex, activeRecord, effectiveNodes, isOpen, rows.length]);
+  }, [currentIndex, activeRecord, effectiveNodes, effectiveCardWidth, effectiveCardHeight, effectiveCardBackground, isOpen, rows.length]);
 
   const handlePrev = () => {
     setCurrentIndex((prev) => (prev > 0 ? prev - 1 : rows.length - 1));
@@ -106,28 +128,15 @@ export function SinglePreviewModal({
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden text-slate-800">
-        {/* Header */}
+        {/* Header (clean, minimal) */}
         <div className="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/logo.png"
-              alt="WhizPoint ID"
-              className="w-5 h-5 object-contain"
-              onError={(e) => {
-                const target = e.currentTarget;
-                if (!target.src.endsWith('favicon.ico')) {
-                  target.src = '/favicon.ico';
-                }
-              }}
-            />
-            <div>
-              <h3 className="text-base font-bold text-slate-900">
-                WhizPoint ID — Single Card Preview ({batchName})
-              </h3>
-              <p className="text-xs text-slate-500">
-                High-resolution 300 DPI preview. Cycle through records or fine-tune framing.
-              </p>
-            </div>
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Card Preview — {batchName}
+            </h3>
+            <p className="text-xs text-slate-500">
+              High-resolution 600 DPI preview. Cycle through records or fine-tune framing.
+            </p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 rounded-lg">
             <X size={18} />
@@ -211,6 +220,15 @@ export function SinglePreviewModal({
 
           {/* Actions */}
           <div className="flex items-center gap-3">
+            {businessName && (
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500 pr-2 border-r border-slate-200">
+                {logoDataUrl && (
+                  <img src={logoDataUrl} alt={businessName} className="w-4 h-4 object-contain rounded-xs" />
+                )}
+                <span className="font-semibold text-slate-700">{businessName}</span>
+                {taglineOrContact && <span className="text-slate-400">• {taglineOrContact}</span>}
+              </div>
+            )}
             <button
               onClick={() => setIsEditModalOpen(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white hover:bg-slate-100 text-slate-700 font-semibold transition-colors border border-slate-200 shadow-xs"

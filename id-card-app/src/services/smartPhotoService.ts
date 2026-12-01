@@ -420,3 +420,144 @@ export async function getSmartImageCrop(
   cropCache.set(fullCacheKey, crop);
   return crop;
 }
+
+export function clearPhotoCropCache(): void {
+  faceCache.clear();
+  cropCache.clear();
+}
+
+/**
+ * Pure-offline portrait background replacer using edge-seeded flood fill
+ * with smooth feathering along hair/shoulder edges. Ideal for uniform white/blue ID backdrops.
+ */
+export async function replaceStudioBackdropOffline(
+  photoSrc: string,
+  targetBgColor: string = '#93b4f0',
+  tolerance: number = 44
+): Promise<string> {
+  if (typeof document === 'undefined' || !photoSrc) return photoSrc;
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Failed to load photo for backdrop replacement'));
+    el.src = photoSrc;
+  });
+
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  if (!w || !h) return photoSrc;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return photoSrc;
+
+  ctx.drawImage(img, 0, 0, w, h);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  // Estimate dominant studio background color from top-left, top-right, and top-center corners
+  let bgR = 0, bgG = 0, bgB = 0, samples = 0;
+  const patch = Math.max(4, Math.min(18, Math.floor(w * 0.06)));
+  for (let y = 0; y < patch; y++) {
+    for (let x = 0; x < patch; x++) {
+      const i1 = (y * w + x) * 4;
+      const i2 = (y * w + (w - 1 - x)) * 4;
+      bgR += data[i1] + data[i2];
+      bgG += data[i1 + 1] + data[i2 + 1];
+      bgB += data[i1 + 2] + data[i2 + 2];
+      samples += 2;
+    }
+  }
+  bgR /= Math.max(1, samples);
+  bgG /= Math.max(1, samples);
+  bgB /= Math.max(1, samples);
+
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let qHead = 0;
+  let qTail = 0;
+
+  const distAt = (idx: number) => {
+    const p = idx * 4;
+    const dr = data[p] - bgR;
+    const dg = data[p + 1] - bgG;
+    const db = data[p + 2] - bgB;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  };
+
+  const trySeed = (x: number, y: number) => {
+    const pos = y * w + x;
+    if (!visited[pos] && distAt(pos) <= tolerance * 1.35) {
+      visited[pos] = 1;
+      queue[qTail++] = pos;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    trySeed(x, 0);
+  }
+  for (let y = 0; y < Math.floor(h * 0.85); y++) {
+    trySeed(0, y);
+    trySeed(w - 1, y);
+  }
+
+  while (qHead < qTail) {
+    const cur = queue[qHead++];
+    const cx = cur % w;
+    const cy = Math.floor(cur / w);
+
+    const neighbors = [
+      cx + 1 < w ? cur + 1 : -1,
+      cx - 1 >= 0 ? cur - 1 : -1,
+      cy + 1 < h ? cur + w : -1,
+      cy - 1 >= 0 ? cur - w : -1,
+    ];
+    for (let i = 0; i < 4; i++) {
+      const np = neighbors[i];
+      if (np >= 0 && !visited[np] && distAt(np) <= tolerance * 1.4) {
+        visited[np] = 1;
+        queue[qTail++] = np;
+      }
+    }
+  }
+
+  // Parse target hex backdrop
+  const cleanHex = targetBgColor.replace('#', '');
+  const tR = parseInt(cleanHex.slice(0, 2) || 'ff', 16);
+  const tG = parseInt(cleanHex.slice(2, 4) || 'ff', 16);
+  const tB = parseInt(cleanHex.slice(4, 6) || 'ff', 16);
+
+  for (let pos = 0; pos < w * h; pos++) {
+    if (visited[pos]) {
+      const p = pos * 4;
+      data[p] = tR;
+      data[p + 1] = tG;
+      data[p + 2] = tB;
+      data[p + 3] = 255;
+    }
+  }
+
+  // Smooth 1px edge blending around subject perimeter
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const pos = y * w + x;
+      if (visited[pos]) continue;
+      const bgNeighbors =
+        visited[pos - 1] + visited[pos + 1] + visited[pos - w] + visited[pos + w];
+      if (bgNeighbors > 0) {
+        const p = pos * 4;
+        const blend = Math.min(0.45, bgNeighbors * 0.11);
+        data[p] = Math.round(data[p] * (1 - blend) + tR * blend);
+        data[p + 1] = Math.round(data[p + 1] * (1 - blend) + tG * blend);
+        data[p + 2] = Math.round(data[p + 2] * (1 - blend) + tB * blend);
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return canvas.toDataURL('image/jpeg', 0.92);
+}

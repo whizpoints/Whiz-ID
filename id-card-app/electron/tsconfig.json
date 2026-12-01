@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["main.ts", "preload.ts", "preload.cts"]
+  "include": ["main.ts", "storageManager.ts"]
 }

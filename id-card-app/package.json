@@ -12,22 +12,88 @@
     "dev": "concurrently -k \"npm run dev:vite\" \"wait-on http://localhost:5173 && npm run dev:electron\"",
     "build:electron": "tsc -p electron/tsconfig.json && node scripts/copy-preload.js",
     "build": "tsc -b && vite build && npm run build:electron",
-    "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder",
+    "build:exe": "npm run build && node scripts/build-exe.mjs",
+    "build:installer": "npm run build && node scripts/build-exe.mjs",
+    "pack": "cross-env ELECTRON_BUILDER_CACHE=build-cache/electron-builder npm run build && electron-builder --dir",
+    "dist": "npm run build && node scripts/build-exe.mjs",
     "lint": "oxlint",
+    "test": "node scripts/run-tests.mjs",
     "preview": "vite preview"
   },
   "build": {
     "appId": "com.whizpoint.idmaker",
     "productName": "WhizPoint ID",
     "copyright": "© 2026 WhizPoint",
+    "electronDist": "node_modules/electron/dist",
+    "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
     "directories": {
-      "output": "dist-app"
+      "output": "dist-app",
+      "buildResources": "build"
     },
+    "fileAssociations": [
+      {
+        "ext": "wid",
+        "name": "WhizPoint ID Template",
+        "description": "WhizPoint ID Card Template",
+        "role": "Editor",
+        "icon": "public/favicon.ico"
+      },
+      {
+        "ext": "whizbatch",
+        "name": "WhizPoint ID Batch Package",
+        "description": "WhizPoint ID Production Batch Package",
+        "role": "Editor",
+        "icon": "public/favicon.ico"
+      },
+      {
+        "ext": "whizcal",
+        "name": "WhizPoint ID Calibration File",
+        "description": "WhizPoint ID Epson Tray Calibration File",
+        "role": "Editor",
+        "icon": "public/favicon.ico"
+      }
+    ],
+    "protocols": [
+      {
+        "name": "WhizPoint ID Link",
+        "schemes": [
+          "whizid"
+        ]
+      }
+    ],
     "win": {
-      "target": "nsis",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "public/favicon.ico",
-      "executableName": "WhizPointID"
+      "executableName": "WhizPointID",
+      "artifactName": "WhizPoint-ID-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "WhizPoint ID",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "installerIcon": "public/favicon.ico",
+      "uninstallerIcon": "public/favicon.ico",
+      "installerHeader": "build/installerHeader.bmp",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp"
     },
     "mac": {
       "target": "dmg",
@@ -39,7 +105,9 @@
     },
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "!dist/**/*.map",
+      "!**/*.tsbuildinfo"
     ]
   },
   "dependencies": {
@@ -49,6 +117,7 @@
     "@tailwindcss/vite": "^4.3.3",
     "autoprefixer": "^10.6.1",
     "clsx": "^2.1.1",
+    "fflate": "^0.8.3",
     "framer-motion": "^13.4.4",
     "jspdf": "^4.2.1",
     "konva": "^10.7.0",

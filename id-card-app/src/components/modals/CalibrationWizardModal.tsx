@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   type CalibrationProfile,
   type CalibrationWizardMeasurements,
@@ -6,8 +6,9 @@ import {
   TRAY_ANCHORS,
   generateCalibrationTestSheetPdf,
 } from '@/services/calibrationMath';
-import { Ruler, Check, X, Printer, ArrowRight, RefreshCw } from 'lucide-react';
+import { Ruler, Check, X, Printer, ArrowRight, RefreshCw, RotateCcw } from 'lucide-react';
 import { PrintingProgressModal } from '@/components/modals/PrintingProgressModal';
+import { TrayCalibrationPreview } from '@/components/modals/TrayCalibrationPreview';
 import {
   preparePdfDocument,
   openPdfDocument,
@@ -32,17 +33,29 @@ export function CalibrationWizardModal({
 }: CalibrationWizardModalProps) {
   const [step, setStep] = useState<1 | 2>(1);
 
-  // Measurement inputs (defaults set to ideal nominal values)
-  const [measuredSlot1X, setMeasuredSlot1X] = useState<number>(TRAY_ANCHORS.slot1BaseX);
-  const [measuredSlot1Y, setMeasuredSlot1Y] = useState<number>(TRAY_ANCHORS.slot1BaseY);
-  const [measuredWidth100, setMeasuredWidth100] = useState<number>(100);
-  const [measuredHeight100, setMeasuredHeight100] = useState<number>(100);
-  const [measuredSlot2Y, setMeasuredSlot2Y] = useState<number>(TRAY_ANCHORS.slot2BaseY);
+  // Initialize measurement inputs inversely from active profile offsets so user sees current alignment immediately
+  const [measuredSlot1X, setMeasuredSlot1X] = useState<number>(() =>
+    Number((TRAY_ANCHORS.slot1BaseX - (activeProfile.offsetX || 0)).toFixed(2))
+  );
+  const [measuredSlot1Y, setMeasuredSlot1Y] = useState<number>(() =>
+    Number((TRAY_ANCHORS.slot1BaseY - (activeProfile.offsetY || 0)).toFixed(2))
+  );
+  const [measuredWidth100, setMeasuredWidth100] = useState<number>(() =>
+    Number((100 - (activeProfile.scaleX || 0)).toFixed(2))
+  );
+  const [measuredHeight100, setMeasuredHeight100] = useState<number>(() =>
+    Number((100 - (activeProfile.scaleY || 0)).toFixed(2))
+  );
+  const [measuredSlot2Y, setMeasuredSlot2Y] = useState<number>(() =>
+    Number(
+      (TRAY_ANCHORS.slot2BaseY + (activeProfile.offsetY || 0) - (activeProfile.slot2YCorrection || 0)).toFixed(2)
+    )
+  );
 
   const [calculatedProfile, setCalculatedProfile] = useState<CalibrationProfile | null>(null);
   const [isExportingTestSheet, setIsExportingTestSheet] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [docResult, setDocResult] = useState<DocumentOutputResult | null>(null);
-
   const [printModalState, setPrintModalState] = useState<{
     isOpen: boolean;
     statusMessage: string;
@@ -54,19 +67,35 @@ export function CalibrationWizardModal({
     isCompleted: false,
   });
 
+  // Live preview computed on every keystroke/nudge so card movement on A4 rulers is instantaneous
+  const liveProfile = useMemo(() => {
+    const measurements: CalibrationWizardMeasurements = {
+      measuredSlot1X,
+      measuredSlot1Y,
+      measuredWidth100,
+      measuredHeight100,
+      measuredSlot2Y,
+    };
+    return calculateCalibrationFromWizard(measurements, activeProfile);
+  }, [
+    measuredSlot1X,
+    measuredSlot1Y,
+    measuredWidth100,
+    measuredHeight100,
+    measuredSlot2Y,
+    activeProfile,
+  ]);
+
   const handleOpenPdfDocument = () => {
-    if (docResult) {
-      openPdfDocument(docResult);
-    }
+    if (docResult) openPdfDocument(docResult);
   };
 
   const handlePrintDirect = () => {
-    if (docResult) {
-      triggerDirectPrint(docResult);
-    }
+    if (docResult) triggerDirectPrint(docResult);
   };
 
   const handlePrintTestSheet = async () => {
+    setErrorMessage(null);
     try {
       setIsExportingTestSheet(true);
       setPrintModalState({
@@ -75,15 +104,20 @@ export function CalibrationWizardModal({
         isCompleted: false,
       });
 
-      // Retrieve store nodes and records if available
-      const nodes = useDesignStore.getState().nodes;
-      const templateName = useDesignStore.getState().templateName;
-      const activeBatch = useDataStore.getState().batches.find((b) => b.id === useDataStore.getState().activeBatchId);
+      const designState = useDesignStore.getState();
+      const nodes = designState.frontNodes.length > 0 ? designState.frontNodes : designState.nodes;
+      const templateName = designState.templateName;
+      const activeBatch = useDataStore
+        .getState()
+        .batches.find((b) => b.id === useDataStore.getState().activeBatchId);
       const validRows = useDataStore.getState().rows.filter((r) => r.status !== 'failed');
 
       const { doc, printHtml } = await generateCalibrationTestSheetPdf({
         profile: activeProfile,
         nodes,
+        cardBackground: designState.frontBackground,
+        cardWidthMm: designState.cardWidth,
+        cardHeightMm: designState.cardHeight,
         templateName,
         batchName: activeBatch?.name,
         slot1Record: validRows[0],
@@ -100,7 +134,6 @@ export function CalibrationWizardModal({
       const result = await preparePdfDocument(doc, filename, printHtml);
       setDocResult(result);
 
-      // In browser fallback mode, also prompt save
       if (!result.isElectron) {
         doc.save(filename);
       }
@@ -113,227 +146,266 @@ export function CalibrationWizardModal({
       }));
     } catch (err) {
       console.error('Error generating calibration test sheet:', err);
-      alert('Failed to generate calibration test sheet.');
+      setErrorMessage('Failed to generate calibration test sheet.');
       setPrintModalState((prev) => ({ ...prev, isOpen: false }));
     } finally {
       setIsExportingTestSheet(false);
     }
   };
 
-  const handleCalculate = () => {
-    const measurements: CalibrationWizardMeasurements = {
-      measuredSlot1X,
-      measuredSlot1Y,
-      measuredWidth100,
-      measuredHeight100,
-      measuredSlot2Y,
-    };
+  const handleResetNominal = () => {
+    setMeasuredSlot1X(TRAY_ANCHORS.slot1BaseX);
+    setMeasuredSlot1Y(TRAY_ANCHORS.slot1BaseY);
+    setMeasuredWidth100(100);
+    setMeasuredHeight100(100);
+    setMeasuredSlot2Y(TRAY_ANCHORS.slot2BaseY);
+  };
 
-    const result = calculateCalibrationFromWizard(measurements, activeProfile);
-    setCalculatedProfile(result);
+  const handleCalculate = () => {
+    setCalculatedProfile(liveProfile);
     setStep(2);
   };
 
   const handleApplyAndSave = () => {
-    if (calculatedProfile) {
-      onSaveProfile(calculatedProfile);
-    }
+    onSaveProfile(calculatedProfile || liveProfile);
     onClose();
   };
 
   if (!isOpen) return null;
 
+  const renderStepperInput = (
+    label: string,
+    expectedLabel: string,
+    value: number,
+    onChangeVal: (val: number) => void
+  ) => (
+    <div>
+      <label className="block text-slate-600 font-medium mb-1 text-[11px]">
+        {label}
+        <span className="text-slate-400 block text-[10px]">{expectedLabel}</span>
+      </label>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onChangeVal(Number((value - 0.2).toFixed(2)))}
+          className="w-7 h-8 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+          title="-0.2 mm"
+        >
+          -
+        </button>
+        <input
+          type="number"
+          step="0.1"
+          value={value}
+          onWheel={(e) => e.currentTarget.blur()}
+          onChange={(e) => onChangeVal(parseFloat(e.target.value) || 0)}
+          className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-center text-slate-800 font-mono font-semibold shadow-xs focus:bg-white focus:border-blue-500 outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => onChangeVal(Number((value + 0.2).toFixed(2)))}
+          className="w-7 h-8 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg text-xs font-bold text-slate-700"
+          title="+0.2 mm"
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-xl flex flex-col overflow-hidden text-slate-800">
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col overflow-hidden text-slate-800 max-h-[94vh]">
         {/* Header */}
-        <div className="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex justify-between items-center bg-slate-50">
           <div className="flex items-center gap-2.5">
             <Ruler className="text-blue-600" size={20} />
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Printer Calibration Wizard</h3>
+              <h3 className="text-sm font-bold text-slate-900">
+                Printer Calibration Wizard — {activeProfile.name}
+              </h3>
               <p className="text-[11px] text-slate-500">
-                Measure test sheet print deviations to automatically calculate hardware offsets.
+                Enter physical test-sheet measurements and watch card alignment move live against millimeter A4 rulers.
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 rounded-lg">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-200"
+          >
             <X size={18} />
           </button>
         </div>
 
         {/* Step Indicator */}
-        <div className="bg-slate-50 px-6 py-2 border-b border-slate-200 flex items-center gap-4 text-xs">
-          <span
-            className={`font-bold ${step === 1 ? 'text-blue-600' : 'text-slate-500'}`}
-          >
-            1. Enter Measurements
-          </span>
-          <span className="text-slate-400">→</span>
-          <span
-            className={`font-bold ${step === 2 ? 'text-blue-600' : 'text-slate-400'}`}
-          >
-            2. Review & Apply
-          </span>
+        <div className="bg-slate-50 px-6 py-2 border-b border-slate-200 flex items-center justify-between text-xs">
+          <div className="flex items-center gap-4">
+            <span className={`font-bold ${step === 1 ? 'text-blue-600' : 'text-slate-500'}`}>
+              1. Enter Measurements
+            </span>
+            <span className="text-slate-400">→</span>
+            <span className={`font-bold ${step === 2 ? 'text-blue-600' : 'text-slate-400'}`}>
+              2. Review & Apply
+            </span>
+          </div>
+          {step === 1 && (
+            <button
+              type="button"
+              onClick={handleResetNominal}
+              className="text-[11px] text-slate-600 hover:text-slate-900 font-semibold flex items-center gap-1"
+            >
+              <RotateCcw size={12} /> Nominal Defaults
+            </button>
+          )}
         </div>
 
-        {/* Step 1: Measurements */}
-        {step === 1 && (
-          <div className="p-6 space-y-4 overflow-y-auto max-h-[70vh] bg-white">
-            <div className="p-3.5 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between shadow-xs">
-              <div>
-                <div className="text-xs font-bold text-slate-800">Haven't printed a test sheet yet?</div>
-                <div className="text-[11px] text-slate-500">Print the 100x100mm calibration squares on A4.</div>
+        {/* Split Body: Left Controls + Right Live A4 Ruler Preview */}
+        <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-12 gap-6 bg-white">
+          {/* Left Column (Inputs / Review) */}
+          <div className="md:col-span-6 space-y-4">
+            {errorMessage && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-medium">
+                {errorMessage}
               </div>
-              <button
-                type="button"
-                onClick={handlePrintTestSheet}
-                disabled={isExportingTestSheet}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-700 font-semibold border border-slate-200 shadow-xs"
-              >
-                {isExportingTestSheet ? <RefreshCw size={13} className="animate-spin" /> : <Printer size={13} />}
-                {isExportingTestSheet ? 'Generating...' : 'Print Test Sheet'}
-              </button>
-            </div>
+            )}
 
-            <div className="space-y-3">
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                Slot 1 (Top Card) Measurements
-              </h4>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">
-                    Left Margin to Slot 1 (mm):
-                    <span className="text-slate-400 block text-[10px]">Expected: 31.8 mm</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={measuredSlot1X}
-                    onChange={(e) => setMeasuredSlot1X(parseFloat(e.target.value) || 0)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                  />
+            {step === 1 ? (
+              <>
+                <div className="p-3.5 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between gap-2 shadow-xs">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">Test Calibration Sheet</div>
+                    <div className="text-[11px] text-slate-500">
+                      Print A4 millimeter rulers + 100mm square.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handlePrintTestSheet}
+                    disabled={isExportingTestSheet}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-700 font-semibold border border-slate-200 shadow-xs shrink-0"
+                  >
+                    {isExportingTestSheet ? (
+                      <RefreshCw size={13} className="animate-spin" />
+                    ) : (
+                      <Printer size={13} />
+                    )}
+                    {isExportingTestSheet ? 'Generating...' : 'Print Test Sheet'}
+                  </button>
                 </div>
 
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">
-                    Top Margin to Slot 1 (mm):
-                    <span className="text-slate-400 block text-[10px]">Expected: 12.3 mm</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={measuredSlot1Y}
-                    onChange={(e) => setMeasuredSlot1Y(parseFloat(e.target.value) || 0)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                  />
+                <div className="space-y-3">
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Slot 1 (Top Card) Margins
+                  </h4>
+                  <div className="grid grid-cols-2 gap-3">
+                    {renderStepperInput(
+                      'Left Edge to Slot 1 (mm)',
+                      `Expected: ${TRAY_ANCHORS.slot1BaseX.toFixed(1)} mm`,
+                      measuredSlot1X,
+                      setMeasuredSlot1X
+                    )}
+                    {renderStepperInput(
+                      'Top Edge to Slot 1 (mm)',
+                      `Expected: ${TRAY_ANCHORS.slot1BaseY.toFixed(1)} mm`,
+                      measuredSlot1Y,
+                      setMeasuredSlot1Y
+                    )}
+                  </div>
+
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider pt-2">
+                    100mm Calibration Square
+                  </h4>
+                  <div className="grid grid-cols-2 gap-3">
+                    {renderStepperInput(
+                      'Measured Width (mm)',
+                      'Expected: 100.0 mm',
+                      measuredWidth100,
+                      setMeasuredWidth100
+                    )}
+                    {renderStepperInput(
+                      'Measured Height (mm)',
+                      'Expected: 100.0 mm',
+                      measuredHeight100,
+                      setMeasuredHeight100
+                    )}
+                  </div>
+
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider pt-2">
+                    Slot 2 (Bottom Card) Margin
+                  </h4>
+                  {renderStepperInput(
+                    'Top Edge to Slot 2 (mm)',
+                    `Expected: ${TRAY_ANCHORS.slot2BaseY.toFixed(1)} mm`,
+                    measuredSlot2Y,
+                    setMeasuredSlot2Y
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-4 text-xs">
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 font-medium">
+                  Calibration offsets calculated! Verify the A4 card preview on the right before saving.
+                </div>
+
+                <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                  <div className="flex justify-between py-1.5 border-b border-slate-200">
+                    <span className="text-slate-500">Offset X (Left / Right Shift):</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {liveProfile.offsetX > 0 ? `+${liveProfile.offsetX}` : liveProfile.offsetX} mm
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1.5 border-b border-slate-200">
+                    <span className="text-slate-500">Offset Y (Up / Down Shift):</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {liveProfile.offsetY > 0 ? `+${liveProfile.offsetY}` : liveProfile.offsetY} mm
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1.5 border-b border-slate-200">
+                    <span className="text-slate-500">Slot 2 Y Correction:</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {liveProfile.slot2YCorrection > 0
+                        ? `+${liveProfile.slot2YCorrection}`
+                        : liveProfile.slot2YCorrection}{' '}
+                      mm
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1.5 border-b border-slate-200">
+                    <span className="text-slate-500">Scale X (Width Error):</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {liveProfile.scaleX > 0 ? `+${liveProfile.scaleX}` : liveProfile.scaleX} mm / 100mm
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1.5">
+                    <span className="text-slate-500">Scale Y (Height Error):</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {liveProfile.scaleY > 0 ? `+${liveProfile.scaleY}` : liveProfile.scaleY} mm / 100mm
+                    </span>
+                  </div>
                 </div>
               </div>
+            )}
 
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-2">
-                100mm Calibration Square Dimensions
-              </h4>
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">
-                    Measured Width (mm):
-                    <span className="text-slate-400 block text-[10px]">Expected: 100.0 mm</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={measuredWidth100}
-                    onChange={(e) => setMeasuredWidth100(parseFloat(e.target.value) || 0)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-600 font-medium mb-1">
-                    Measured Height (mm):
-                    <span className="text-slate-400 block text-[10px]">Expected: 100.0 mm</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={measuredHeight100}
-                    onChange={(e) => setMeasuredHeight100(parseFloat(e.target.value) || 0)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider pt-2">
-                Slot 2 (Bottom Card) Position
-              </h4>
-
-              <div className="text-xs">
-                <label className="block text-slate-600 font-medium mb-1">
-                  Top Margin to Slot 2 (mm):
-                  <span className="text-slate-400 block text-[10px]">Expected: 97.8 mm</span>
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={measuredSlot2Y}
-                  onChange={(e) => setMeasuredSlot2Y(parseFloat(e.target.value) || 0)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: Calculated Results */}
-        {step === 2 && calculatedProfile && (
-          <div className="p-6 space-y-4 text-xs bg-white">
-            <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-blue-700 font-medium">
-              The Wizard has calculated optimal calibration offsets based on your real-world measurements.
-            </div>
-
-            <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Offset X (Left/Right Shift):</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {calculatedProfile.offsetX > 0 ? `+${calculatedProfile.offsetX}` : calculatedProfile.offsetX} mm
-                </span>
-              </div>
-
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Offset Y (Up/Down Shift):</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {calculatedProfile.offsetY > 0 ? `+${calculatedProfile.offsetY}` : calculatedProfile.offsetY} mm
-                </span>
-              </div>
-
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Slot 2 Y Correction (Bottom Card):</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {calculatedProfile.slot2YCorrection > 0 ? `+${calculatedProfile.slot2YCorrection}` : calculatedProfile.slot2YCorrection} mm
-                </span>
-              </div>
-
-              <div className="flex justify-between py-1 border-b border-slate-200">
-                <span className="text-slate-500">Scale X (Width Error Correction):</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {calculatedProfile.scaleX > 0 ? `+${calculatedProfile.scaleX}` : calculatedProfile.scaleX} mm / 100mm
-                </span>
-              </div>
-
-              <div className="flex justify-between py-1">
-                <span className="text-slate-500">Scale Y (Height Error Correction):</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {calculatedProfile.scaleY > 0 ? `+${calculatedProfile.scaleY}` : calculatedProfile.scaleY} mm / 100mm
-                </span>
-              </div>
+            {/* Quick Computed Offsets Pill Bar */}
+            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-600 flex flex-wrap justify-between gap-2">
+              <span>ΔX: <strong>{liveProfile.offsetX}mm</strong></span>
+              <span>ΔY: <strong>{liveProfile.offsetY}mm</strong></span>
+              <span>S2ΔY: <strong>{liveProfile.slot2YCorrection}mm</strong></span>
+              <span>Scale: <strong>{liveProfile.scaleX}/{liveProfile.scaleY}</strong></span>
             </div>
           </div>
-        )}
+
+          {/* Right Column (Real Physical Millimeter Rulers + Live Card Position Preview) */}
+          <div className="md:col-span-6 flex flex-col items-center justify-center bg-slate-50/70 rounded-xl border border-slate-200 p-4">
+            <TrayCalibrationPreview
+              profile={liveProfile}
+              title="Live A4 Tray Preview (0–210 × 0–297 mm)"
+            />
+          </div>
+        </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-200 flex justify-between items-center bg-slate-50">
+        <div className="px-5 py-3.5 border-t border-slate-200 flex justify-between items-center bg-slate-50">
           {step === 1 ? (
             <>
               <button
@@ -348,7 +420,7 @@ export function CalibrationWizardModal({
                 onClick={handleCalculate}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-colors shadow-sm"
               >
-                Calculate Offsets <ArrowRight size={14} />
+                Review Offsets <ArrowRight size={14} />
               </button>
             </>
           ) : (
@@ -372,7 +444,6 @@ export function CalibrationWizardModal({
         </div>
       </div>
 
-      {/* WhizPoint ID Calibration Printing Progress Modal */}
       <PrintingProgressModal
         isOpen={printModalState.isOpen}
         onClose={() => setPrintModalState((prev) => ({ ...prev, isOpen: false }))}

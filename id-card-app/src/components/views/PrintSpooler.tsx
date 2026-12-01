@@ -26,8 +26,6 @@ import {
   RefreshCw,
   AlertCircle,
   Ruler,
-  Plus,
-  Trash2,
   Edit3,
   FileText,
   ZoomIn,
@@ -38,10 +36,16 @@ import { jsPDF } from 'jspdf';
 import {
   preparePdfDocument,
   openPdfDocument,
+  savePdfDocumentToDisk,
   triggerDirectPrint,
+  getAvailablePrinters,
   wrapPrintHtml,
+  buildUniquePdfFilename,
+  formatRealTimeTimestamp,
+  drawPdfWatermark,
   type DocumentOutputResult,
 } from '@/services/printDocumentService';
+import { useBrandingStore } from '@/store/useBrandingStore';
 
 export function PrintSpooler() {
   const {
@@ -49,30 +53,86 @@ export function PrintSpooler() {
     activeProfileId,
     setActiveProfile,
     updateProfile,
-    addProfile,
-    deleteProfile,
   } = useTrayStore();
 
-  const { batches, activeBatchId, selectBatch, rows, columns, updateRow } = useDataStore();
-  const { nodes, savedTemplates } = useDesignStore();
+  const { batches, activeBatchId, selectBatch, rows, columns, updateRow, markRecordsPrinted } = useDataStore();
+  const {
+    nodes,
+    frontNodes,
+    backNodes,
+    frontBackground,
+    backBackground,
+    savedTemplates,
+    designRevision,
+    cardWidth,
+    cardHeight,
+  } = useDesignStore();
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId) || profiles[0];
   const activeBatch = batches.find((b) => b.id === activeBatchId) || batches[0];
 
-  const effectiveNodes = useMemo(() => {
-    if (activeBatch?.templateId) {
-      const matched = savedTemplates.find((t) => t.id === activeBatch.templateId);
-      if (matched?.nodes?.length) return matched.nodes;
-    }
-    return nodes;
-  }, [activeBatch?.templateId, savedTemplates, nodes]);
+  const [printSide, setPrintSide] = useState<'front' | 'back'>('front');
+  const [printScope, setPrintScope] = useState<'all' | 'range' | 'pick'>('all');
+  const [rangeFrom, setRangeFrom] = useState<number>(1);
+  const [rangeTo, setRangeTo] = useState<number>(10);
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [pickSearch, setPickSearch] = useState('');
 
-  // Exclude failed records from print production per FSD §5.1:
-  // "They are excluded from the final Batch PDF export."
-  const validRecords = useMemo(
+  const matchedTemplate = useMemo(() => {
+    if (activeBatch?.templateId) {
+      return savedTemplates.find((t) => t.id === activeBatch.templateId);
+    }
+    return undefined;
+  }, [activeBatch, savedTemplates]);
+
+  const hasBackDesign = useMemo(() => {
+    if (matchedTemplate) return (matchedTemplate.backNodes?.length || 0) > 0;
+    return backNodes.length > 0;
+  }, [matchedTemplate, backNodes]);
+
+  const effectiveNodes = useMemo(() => {
+    if (printSide === 'back') {
+      if (matchedTemplate?.backNodes?.length) return matchedTemplate.backNodes;
+      if (backNodes.length > 0) return backNodes;
+      return [];
+    }
+    if (matchedTemplate?.nodes?.length) return matchedTemplate.nodes;
+    return frontNodes.length > 0 ? frontNodes : nodes;
+  }, [printSide, matchedTemplate, backNodes, frontNodes, nodes]);
+
+  const effectiveBackground = useMemo(() => {
+    if (printSide === 'back') {
+      return matchedTemplate?.backBackground || backBackground;
+    }
+    return matchedTemplate?.frontBackground || frontBackground;
+  }, [printSide, matchedTemplate, backBackground, frontBackground]);
+
+  const effectiveCardWidth = matchedTemplate?.cardWidth || cardWidth;
+  const effectiveCardHeight = matchedTemplate?.cardHeight || cardHeight;
+
+  const nodesSignature = useMemo(() => {
+    return `${designRevision}_${printSide}_${effectiveCardWidth}x${effectiveCardHeight}_${JSON.stringify(effectiveBackground)}_${JSON.stringify(effectiveNodes)}`;
+  }, [designRevision, printSide, effectiveCardWidth, effectiveCardHeight, effectiveBackground, effectiveNodes]);
+
+  // Exclude failed records from print production per FSD §5.1
+  const allValidRecords = useMemo(
     () => rows.filter((r) => r.status !== 'failed' && Boolean(r.photoSrc)),
     [rows]
   );
+
+  const validRecords = useMemo(() => {
+    if (printScope === 'range') {
+      const start = Math.max(1, rangeFrom) - 1;
+      const end = Math.max(start + 1, rangeTo);
+      return allValidRecords.slice(start, end);
+    }
+    if (printScope === 'pick') {
+      const pickedSet = new Set(pickedIds);
+      return allValidRecords.filter((r) => pickedSet.has(r.id));
+    }
+    return allValidRecords;
+  }, [allValidRecords, printScope, rangeFrom, rangeTo, pickedIds]);
+
   const totalTrays = Math.ceil(validRecords.length / 2);
 
   // Print Mode: 'pvc_tray' (Hardware Epson 2-Card Tray) vs 'a4_proof' (Normal Paper 8-Card Proof Sheet)
@@ -84,6 +144,27 @@ export function PrintSpooler() {
   const [proofShowCardBorders, setProofShowCardBorders] = useState(true);
   const [currentProofPage, setCurrentProofPage] = useState(1);
   const [proofPreviews, setProofPreviews] = useState<(string | null)[]>(Array(8).fill(null));
+
+  // Tenant branding & optional PDF watermark settings
+  const businessName = useBrandingStore((s) => s.businessName);
+  const taglineOrContact = useBrandingStore((s) => s.taglineOrContact);
+  const logoDataUrl = useBrandingStore((s) => s.logoDataUrl);
+  const showFooterOnProof = useBrandingStore((s) => s.showFooterOnProof);
+  const defaultWatermarkEnabled = useBrandingStore((s) => s.defaultWatermarkEnabled);
+  const defaultWatermarkText = useBrandingStore((s) => s.defaultWatermarkText);
+  const defaultWatermarkOpacity = useBrandingStore((s) => s.defaultWatermarkOpacity);
+
+  const [watermarkEnabled, setWatermarkEnabled] = useState<boolean>(defaultWatermarkEnabled);
+  const [watermarkText, setWatermarkText] = useState<string>(defaultWatermarkText || 'PROOF COPY — NOT FOR PRODUCTION');
+  const [watermarkOpacity, setWatermarkOpacity] = useState<number>(defaultWatermarkOpacity || 0.14);
+  const [liveTimestamp, setLiveTimestamp] = useState<string>(() => formatRealTimeTimestamp());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setLiveTimestamp(formatRealTimeTimestamp());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const totalProofPages = Math.max(1, Math.ceil(validRecords.length / 8));
   const proofSlots = getProofSheetSlotPositions(proofFilingMargin);
@@ -100,13 +181,13 @@ export function PrintSpooler() {
   // Guard against out-of-range pages when batch changes
   useEffect(() => {
     if (currentTrayPage > totalTrays && totalTrays > 0) {
-      setCurrentTrayPage(1);
+      Promise.resolve().then(() => setCurrentTrayPage(1));
     }
   }, [totalTrays, currentTrayPage]);
 
   useEffect(() => {
     if (currentProofPage > totalProofPages && totalProofPages > 0) {
-      setCurrentProofPage(1);
+      Promise.resolve().then(() => setCurrentProofPage(1));
     }
   }, [totalProofPages, currentProofPage]);
 
@@ -114,6 +195,61 @@ export function PrintSpooler() {
   const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(null);
   const [showWizardModal, setShowWizardModal] = useState(false);
   const [showEditRecordModal, setShowEditRecordModal] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  // Electron System Printer options
+  const [printers, setPrinters] = useState<Array<{ name: string; displayName: string; isDefault: boolean }>>([]);
+  const [selectedPrinter, setSelectedPrinter] = useState<string>('');
+  const [silentPrint, setSilentPrint] = useState<boolean>(false);
+  const [printCopies, setPrintCopies] = useState<number>(1);
+  const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electronAPI);
+
+  const refreshPrinters = useCallback(async () => {
+    const list = await getAvailablePrinters();
+    setPrinters(list);
+    if (list.length > 0) {
+      const preferred = activeProfile?.preferredPrinter;
+      if (preferred && list.some((p) => p.name === preferred)) {
+        setSelectedPrinter(preferred);
+      } else if (!selectedPrinter) {
+        const def = list.find((p) => p.isDefault);
+        if (def) setSelectedPrinter(def.name);
+      }
+    }
+  }, [activeProfile?.preferredPrinter, selectedPrinter]);
+
+  useEffect(() => {
+    if (activeProfile?.preferredPrinter && printers.some((p) => p.name === activeProfile.preferredPrinter)) {
+      const target = activeProfile.preferredPrinter;
+      Promise.resolve().then(() => setSelectedPrinter(target));
+    }
+  }, [activeProfile?.id, activeProfile?.preferredPrinter, printers]);
+
+  useEffect(() => {
+    if (!isElectronEnv) return;
+    let cancelled = false;
+    getAvailablePrinters().then((list) => {
+      if (cancelled) return;
+      setPrinters(list);
+      if (list.length > 0) {
+        const preferred = activeProfile?.preferredPrinter;
+        if (preferred && list.some((p) => p.name === preferred)) {
+          setSelectedPrinter(preferred);
+        } else {
+          const def = list.find((p) => p.isDefault);
+          if (def) setSelectedPrinter((prev) => prev || def.name);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isElectronEnv, activeProfile?.preferredPrinter]);
+
+  const showErrorToast = (msg: string) => {
+    setStatusError(msg);
+    setTimeout(() => setStatusError(null), 4500);
+  };
 
   // Rendered canvas previews for Tray & Proof preview with in-memory caching to prevent render thrashing
   const [slot1PreviewUrl, setSlot1PreviewUrl] = useState<string | null>(null);
@@ -130,10 +266,9 @@ export function PrintSpooler() {
       heightPx: number
     ): Promise<string | null> => {
       if (!record) return null;
-      const adj = record.photoAdjustments
-        ? `${record.photoAdjustments.zoom}_${record.photoAdjustments.offsetX}_${record.photoAdjustments.offsetY}`
-        : '0';
-      const key = `${record.id}_${record.name || ''}_${record.admNo || ''}_${record.photoSrc || ''}_${adj}_${targetNodes.length}_${widthPx}x${heightPx}`;
+      const { photoSrc, ...recordFields } = record;
+      const photoSig = photoSrc ? `${photoSrc.length}_${photoSrc.slice(-24)}` : 'none';
+      const key = `${JSON.stringify(recordFields)}_${photoSig}_${nodesSignature}_${widthPx}x${heightPx}`;
 
       if (previewCacheRef.current.has(key)) {
         return previewCacheRef.current.get(key)!;
@@ -143,9 +278,15 @@ export function PrintSpooler() {
         const canvas = await renderCardToCanvas(targetNodes, record, {
           widthPx,
           heightPx,
+          cardWidthMm: effectiveCardWidth,
+          cardHeightMm: effectiveCardHeight,
+          cardBackground: effectiveBackground,
           hideGuides: true,
         });
         const url = canvas.toDataURL('image/jpeg', 0.88);
+        if (previewCacheRef.current.size > 200) {
+          previewCacheRef.current.clear();
+        }
         previewCacheRef.current.set(key, url);
         return url;
       } catch (err) {
@@ -153,7 +294,7 @@ export function PrintSpooler() {
         return null;
       }
     },
-    []
+    [nodesSignature, effectiveCardWidth, effectiveCardHeight, effectiveBackground]
   );
 
   // Zoom & Preview Viewport controls
@@ -212,11 +353,16 @@ export function PrintSpooler() {
   // Update live preview thumbnails without infinite render cycles
   useEffect(() => {
     let isCancelled = false;
+    const isPortraitCard = effectiveCardHeight > effectiveCardWidth;
+    const thumbW = isPortraitCard ? 319 : 508;
+    const thumbH = isPortraitCard ? 508 : 319;
+    const singleW = isPortraitCard ? 377 : 600;
+    const singleH = isPortraitCard ? 600 : 377;
 
     if (printFormat === 'a4_proof') {
       const pageRecords = currentProofRecords;
       const renderPromises = pageRecords.map((rec) =>
-        rec ? getCachedOrRender(rec, effectiveNodes, 508, 319) : Promise.resolve(null)
+        rec ? getCachedOrRender(rec, effectiveNodes, thumbW, thumbH) : Promise.resolve(null)
       );
 
       Promise.all(renderPromises).then((urls) => {
@@ -233,33 +379,39 @@ export function PrintSpooler() {
       });
     } else if (viewMode === 'pair') {
       if (slot1Record) {
-        getCachedOrRender(slot1Record, effectiveNodes, 508, 319).then((url) => {
+        getCachedOrRender(slot1Record, effectiveNodes, thumbW, thumbH).then((url) => {
           if (!isCancelled) {
             setSlot1PreviewUrl((prev) => (prev === url ? prev : url));
           }
         });
       } else {
-        setSlot1PreviewUrl(null);
+        Promise.resolve().then(() => {
+          if (!isCancelled) setSlot1PreviewUrl(null);
+        });
       }
 
       if (slot2Record) {
-        getCachedOrRender(slot2Record, effectiveNodes, 508, 319).then((url) => {
+        getCachedOrRender(slot2Record, effectiveNodes, thumbW, thumbH).then((url) => {
           if (!isCancelled) {
             setSlot2PreviewUrl((prev) => (prev === url ? prev : url));
           }
         });
       } else {
-        setSlot2PreviewUrl(null);
+        Promise.resolve().then(() => {
+          if (!isCancelled) setSlot2PreviewUrl(null);
+        });
       }
     } else {
       if (activeSingleRecord) {
-        getCachedOrRender(activeSingleRecord, effectiveNodes, 600, 377).then((url) => {
+        getCachedOrRender(activeSingleRecord, effectiveNodes, singleW, singleH).then((url) => {
           if (!isCancelled) {
             setSinglePreviewUrl((prev) => (prev === url ? prev : url));
           }
         });
       } else {
-        setSinglePreviewUrl(null);
+        Promise.resolve().then(() => {
+          if (!isCancelled) setSinglePreviewUrl(null);
+        });
       }
     }
 
@@ -274,6 +426,8 @@ export function PrintSpooler() {
     slot2Record,
     activeSingleRecord,
     effectiveNodes,
+    effectiveCardWidth,
+    effectiveCardHeight,
     getCachedOrRender,
   ]);
 
@@ -316,28 +470,53 @@ export function PrintSpooler() {
     }
   };
 
-  const handlePrintDirect = () => {
-    if (docResult) {
-      triggerDirectPrint(docResult);
+  const handleSavePdfDocument = async () => {
+    if (!docResult) return;
+    const savedPath = await savePdfDocumentToDisk(docResult);
+    if (savedPath) {
+      setPrintModalState((prev) => ({
+        ...prev,
+        statusMessage: `Saved PDF to ${savedPath}`,
+      }));
     }
   };
 
+  const handlePrintDirect = async () => {
+    if (docResult) {
+      const res = await triggerDirectPrint(docResult, {
+        printerName: selectedPrinter || undefined,
+        silent: Boolean(selectedPrinter && silentPrint),
+        copies: Math.max(1, printCopies),
+      });
+      if (!res.success && res.failureReason && res.failureReason !== 'cancelled') {
+        showErrorToast(`Print failed: ${res.failureReason}`);
+      } else if (res.success) {
+        void window.electronAPI?.auditAppend?.({
+          timestamp: new Date().toISOString(),
+          action: 'direct_print',
+          batchName: activeBatch?.name || 'Batch',
+          cardCount: validRecords.length,
+          printerName: selectedPrinter || 'System Dialog',
+        });
+      }
+    }
+  };
 
-
-  // FSD §1.6 & §4.1: Export Batch PDF with lossless 300 DPI PNG embedding
   const handleExportBatchPDF = async () => {
     if (validRecords.length === 0) {
-      alert('No valid records to export. Please ensure records have matched photos.');
+      showErrorToast('No valid records to export. Ensure records have matched photos.');
       return;
     }
 
+    const exportTime = new Date();
+    const timestampStr = formatRealTimeTimestamp(exportTime);
     setIsExporting(true);
     setExportProgress({ current: 0, total: totalTrays });
     setPrintModalState({
       isOpen: true,
-      title: 'WhizPoint ID is Printing',
+      title: 'Generating Tray Production PDF',
       subtitle: `Production Batch: ${activeBatch?.name || 'CR80 Cards'} (${validRecords.length} cards)`,
-      statusMessage: 'WhizPoint ID is initializing production print layout...',
+      statusMessage: 'Initializing CR80 tray production layout...',
       currentStep: 0,
       totalSteps: totalTrays,
       timeRemaining: totalTrays > 1 ? 'Estimating...' : undefined,
@@ -355,10 +534,10 @@ export function PrintSpooler() {
       });
 
       doc.setDocumentProperties({
-        title: `WhizPoint ID - ${activeBatch?.name || 'Production Batch'}`,
-        subject: 'CR80 ID Cards Epson Tray Production',
-        author: 'WhizPoint ID',
-        creator: 'WhizPoint ID Maker',
+        title: `${activeBatch?.name || 'Production Batch'} - ID Cards`,
+        subject: 'CR80 ID Cards Tray Production',
+        author: businessName?.trim() || 'ID Studio',
+        creator: businessName?.trim() || 'ID Studio',
       });
 
       const { slot1, slot2 } = getCalibratedCardBounds(activeProfile);
@@ -384,16 +563,18 @@ export function PrintSpooler() {
           ...prev,
           currentStep,
           timeRemaining: timeRemainingStr,
-          statusMessage: `WhizPoint ID is rendering and spooling Tray Sheet ${currentStep} of ${totalTrays} (${validRecords.length} total cards)...`,
+          statusMessage: `Rendering Tray Sheet ${currentStep} of ${totalTrays} (${validRecords.length} total cards)...`,
         }));
 
-        // Slot 1 (Top Card) - 600 DPI Ultra-HD High Fidelity Rendering
         const rec1 = validRecords[i * 2];
         let imgData1: string | null = null;
         if (rec1) {
           const canvas1 = await renderCardToCanvas(effectiveNodes, rec1, {
             widthPx: CR80_WIDTH_600DPI,
             heightPx: CR80_HEIGHT_600DPI,
+            cardWidthMm: effectiveCardWidth,
+            cardHeightMm: effectiveCardHeight,
+            cardBackground: effectiveBackground,
             hideGuides: true,
             highlightUnmatched: true,
           });
@@ -401,18 +582,38 @@ export function PrintSpooler() {
           doc.addImage(imgData1, 'JPEG', slot1.x, slot1.y, slot1.width, slot1.height, undefined, 'FAST');
         }
 
-        // Slot 2 (Bottom Card) - 600 DPI Ultra-HD High Fidelity Rendering
         const rec2 = validRecords[i * 2 + 1];
         let imgData2: string | null = null;
         if (rec2) {
           const canvas2 = await renderCardToCanvas(effectiveNodes, rec2, {
             widthPx: CR80_WIDTH_600DPI,
             heightPx: CR80_HEIGHT_600DPI,
+            cardWidthMm: effectiveCardWidth,
+            cardHeightMm: effectiveCardHeight,
+            cardBackground: effectiveBackground,
             hideGuides: true,
             highlightUnmatched: true,
           });
           imgData2 = canvas2.toDataURL('image/jpeg', 0.98);
           doc.addImage(imgData2, 'JPEG', slot2.x, slot2.y, slot2.width, slot2.height, undefined, 'FAST');
+        }
+
+        // Optional watermark on downloadable PDF only (never on physical PVC tray printHtml)
+        if (watermarkEnabled && watermarkText.trim()) {
+          drawPdfWatermark(doc, watermarkText, watermarkOpacity);
+        }
+
+        // Small single footer on PDF (timestamp + tenant brand)
+        if (showFooterOnProof && watermarkEnabled) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.5);
+          doc.setTextColor(148, 163, 184);
+          doc.text(
+            `${businessName?.trim() || 'ID Studio'}  •  ${timestampStr}`,
+            105,
+            291,
+            { align: 'center' }
+          );
         }
 
         htmlPages.push(`
@@ -425,19 +626,28 @@ export function PrintSpooler() {
 
       const printHtml = wrapPrintHtml(
         htmlPages.join('\n'),
-        `WhizPoint ID - ${activeBatch?.name || 'Batch'}`
+        `${activeBatch?.name || 'Batch'} - Tray Cards`
       );
 
-      const filename = `${(activeBatch?.name || 'Batch').replace(/[^a-zA-Z0-9_-]/g, '_')}_ID_Cards.pdf`;
+      const filename = buildUniquePdfFilename(activeBatch?.name || 'Batch', 'Tray_ID_Cards', exportTime);
 
       setPrintModalState((prev) => ({
         ...prev,
         timeRemaining: 'Finalizing...',
-        statusMessage: `WhizPoint ID is compiling print document: ${filename}...`,
+        statusMessage: `Compiling unique PDF: ${filename}...`,
       }));
 
       const result = await preparePdfDocument(doc, filename, printHtml);
       setDocResult(result);
+      markRecordsPrinted(validRecords.map((r) => r.id));
+      void window.electronAPI?.auditAppend?.({
+        timestamp: exportTime.toISOString(),
+        action: 'pdf_tray',
+        batchName: activeBatch?.name || 'Batch',
+        cardCount: validRecords.length,
+        filename,
+        watermarked: watermarkEnabled,
+      });
 
       if (!result.isElectron) {
         doc.save(filename);
@@ -447,12 +657,12 @@ export function PrintSpooler() {
         ...prev,
         isCompleted: true,
         timeRemaining: undefined,
-        statusMessage: `WhizPoint ID has successfully exported and saved all ${validRecords.length} cards across ${totalTrays} tray sheets!`,
+        statusMessage: `Exported ${validRecords.length} cards across ${totalTrays} tray sheets (${timestampStr}).`,
         savedFilename: filename,
       }));
     } catch (err) {
       console.error('Error generating batch PDF:', err);
-      alert('Failed to export batch PDF.');
+      showErrorToast('Failed to export batch PDF.');
       setPrintModalState((prev) => ({ ...prev, isOpen: false }));
     } finally {
       setIsExporting(false);
@@ -464,12 +674,13 @@ export function PrintSpooler() {
 
   const handlePrintTestSheet = async () => {
     try {
+      const exportTime = new Date();
       setIsExportingTestSheet(true);
       setPrintModalState({
         isOpen: true,
-        title: 'WhizPoint ID is Printing Calibration Sheet',
+        title: 'Generating Calibration Sheet',
         subtitle: `Hardware Profile: ${activeProfile.name}`,
-        statusMessage: 'WhizPoint ID is rendering high-resolution 300 DPI cards and physical registration marks...',
+        statusMessage: 'Rendering 600 DPI cards and millimeter registration marks...',
         currentStep: 1,
         totalSteps: 1,
         isCompleted: false,
@@ -483,15 +694,23 @@ export function PrintSpooler() {
         batchName: activeBatch?.name,
       });
 
-      const filename = `WhizPoint_Calibration_${activeProfile.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+      const filename = buildUniquePdfFilename(activeProfile.name, 'Calibration', exportTime);
 
       setPrintModalState((prev) => ({
         ...prev,
-        statusMessage: `WhizPoint ID is compiling calibration document: ${filename}...`,
+        statusMessage: `Compiling calibration document: ${filename}...`,
       }));
 
       const result = await preparePdfDocument(doc, filename, printHtml);
       setDocResult(result);
+      markRecordsPrinted(validRecords.map((r) => r.id));
+      void window.electronAPI?.auditAppend?.({
+        timestamp: exportTime.toISOString(),
+        action: 'pdf_calibration',
+        batchName: activeBatch?.name || activeProfile.name,
+        cardCount: 2,
+        filename,
+      });
 
       if (!result.isElectron) {
         doc.save(filename);
@@ -500,12 +719,12 @@ export function PrintSpooler() {
       setPrintModalState((prev) => ({
         ...prev,
         isCompleted: true,
-        statusMessage: 'WhizPoint ID calibration test sheet ready for physical Epson DVD tray measurement!',
+        statusMessage: 'Calibration test sheet ready for physical tray measurement!',
         savedFilename: filename,
       }));
     } catch (err) {
       console.error('Error generating calibration test sheet:', err);
-      alert('Failed to generate calibration test sheet.');
+      showErrorToast('Failed to generate calibration test sheet.');
       setPrintModalState((prev) => ({ ...prev, isOpen: false }));
     } finally {
       setIsExportingTestSheet(false);
@@ -514,17 +733,19 @@ export function PrintSpooler() {
 
   const handleExportA4ProofSheetPdf = async () => {
     if (validRecords.length === 0) {
-      alert('No valid records to export. Please ensure records have matched photos.');
+      showErrorToast('No valid records to export. Ensure records have matched photos.');
       return;
     }
 
+    const exportTime = new Date();
+    const timestampStr = formatRealTimeTimestamp(exportTime);
     setIsExporting(true);
     setExportProgress({ current: 0, total: totalProofPages });
     setPrintModalState({
       isOpen: true,
-      title: 'WhizPoint ID is Printing Proof Sheet',
-      subtitle: `A4 Archival & Proof Sheet: ${activeBatch?.name || 'Batch'} (${validRecords.length} cards)`,
-      statusMessage: 'WhizPoint ID is initializing A4 proof & filing sheet layout...',
+      title: 'Generating A4 Proof Sheet',
+      subtitle: `${activeBatch?.name || 'Batch'} (${validRecords.length} cards)`,
+      statusMessage: 'Initializing A4 proof & filing sheet layout...',
       currentStep: 0,
       totalSteps: totalProofPages,
       timeRemaining: totalProofPages > 1 ? 'Estimating...' : undefined,
@@ -538,10 +759,25 @@ export function PrintSpooler() {
         records: validRecords,
         nodes: effectiveNodes,
         batchName: activeBatch?.name,
+        cardWidthMm: effectiveCardWidth,
+        cardHeightMm: effectiveCardHeight,
+        cardBackground: effectiveBackground,
         options: {
           filingMarginSide: proofFilingMargin,
           showCaptions: proofShowCaptions,
           showCardBorders: proofShowCardBorders,
+          branding: {
+            businessName,
+            taglineOrContact,
+            logoDataUrl,
+            showFooter: showFooterOnProof,
+          },
+          watermark: {
+            enabled: watermarkEnabled,
+            text: watermarkText,
+            opacity: watermarkOpacity,
+          },
+          timestampStr,
         },
         onProgress: (current, total) => {
           setExportProgress({ current, total });
@@ -560,21 +796,30 @@ export function PrintSpooler() {
             ...prev,
             currentStep: current,
             timeRemaining: timeRemainingStr,
-            statusMessage: `WhizPoint ID is rendering A4 Proof Sheet ${current} of ${total} (8 cards/page)...`,
+            statusMessage: `Rendering A4 Proof Sheet ${current} of ${total} (8 cards/page)...`,
           }));
         },
       });
 
-      const filename = `${(activeBatch?.name || 'Batch').replace(/[^a-zA-Z0-9_-]/g, '_')}_A4_Proof_Sheet_8Cards.pdf`;
+      const filename = buildUniquePdfFilename(activeBatch?.name || 'Batch', 'A4_Proof_Sheet', exportTime);
 
       setPrintModalState((prev) => ({
         ...prev,
         timeRemaining: 'Finalizing...',
-        statusMessage: `WhizPoint ID is compiling A4 proof document: ${filename}...`,
+        statusMessage: `Compiling unique PDF: ${filename}...`,
       }));
 
       const result = await preparePdfDocument(doc, filename, printHtml);
       setDocResult(result);
+      markRecordsPrinted(validRecords.map((r) => r.id));
+      void window.electronAPI?.auditAppend?.({
+        timestamp: exportTime.toISOString(),
+        action: 'pdf_proof',
+        batchName: activeBatch?.name || 'Batch',
+        cardCount: validRecords.length,
+        filename,
+        watermarked: watermarkEnabled,
+      });
 
       if (!result.isElectron) {
         doc.save(filename);
@@ -584,12 +829,12 @@ export function PrintSpooler() {
         ...prev,
         isCompleted: true,
         timeRemaining: undefined,
-        statusMessage: `WhizPoint ID has successfully exported all ${validRecords.length} cards across ${totalProofPages} A4 proof sheets!`,
+        statusMessage: `Exported ${validRecords.length} cards across ${totalProofPages} A4 proof sheets (${timestampStr}).`,
         savedFilename: filename,
       }));
     } catch (err) {
       console.error('Error generating proof sheet PDF:', err);
-      alert('Failed to export A4 proof sheet PDF.');
+      showErrorToast('Failed to export A4 proof sheet PDF.');
       setPrintModalState((prev) => ({ ...prev, isOpen: false }));
     } finally {
       setIsExporting(false);
@@ -597,19 +842,14 @@ export function PrintSpooler() {
     }
   };
 
-  const handleCreateProfile = () => {
-    const name = prompt('Enter a name for the new hardware calibration profile:');
-    if (name?.trim()) {
-      addProfile({
-        ...activeProfile,
-        id: `profile_${Date.now()}`,
-        name: name.trim(),
-      });
-    }
-  };
-
   return (
-    <div className="flex h-full w-full bg-slate-50 text-slate-800 select-none">
+    <div className="flex h-full w-full bg-slate-50 text-slate-800 select-none relative">
+      {statusError && (
+        <div className="absolute top-3 right-6 z-50 bg-rose-600 text-white text-xs px-4 py-2 rounded-full shadow-2xl font-medium flex items-center gap-2">
+          <AlertCircle size={14} />
+          {statusError}
+        </div>
+      )}
       {/* Left Settings & Calibration Panel */}
       <div className="w-84 bg-white border-r border-slate-200 flex flex-col flex-shrink-0 z-10 overflow-hidden shadow-sm">
         <div className="p-4 border-b border-slate-200 font-bold text-sm flex items-center justify-between bg-slate-50 text-slate-800">
@@ -670,43 +910,225 @@ export function PrintSpooler() {
               onChange={(e) => selectBatch(e.target.value)}
               className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-800 outline-none hover:border-slate-300 focus:bg-white focus:border-blue-500 shadow-xs font-medium"
             >
-              {batches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.rows.length} total, {b.rows.filter((r) => r.status === 'valid').length} valid)
-                </option>
-              ))}
+              {batches.length === 0 ? (
+                <option value="">No Batch Loaded</option>
+              ) : (
+                batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.rows.length} total, {b.rows.filter((r) => r.status === 'valid').length} valid)
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
-          {printFormat === 'pvc_tray' ? (
-            /* ========================================================= */
-            /* HARDWARE PVC TRAY SETTINGS                                */
-            /* ========================================================= */
-            <>
-              {/* Profile Select with Create & Delete */}
-              <div className="space-y-1">
-                <div className="flex justify-between items-center">
-                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    Hardware Profile
-                  </label>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={handleCreateProfile}
-                      className="p-1 hover:bg-slate-100 text-slate-500 hover:text-slate-800 rounded transition-colors"
-                      title="Create New Profile"
-                    >
-                      <Plus size={14} />
-                    </button>
-                    {profiles.length > 1 && (
+          {/* Card Side (Front / Back) & Reprint Scope */}
+          <div className="space-y-2.5 pt-2 border-t border-slate-100">
+            {hasBackDesign && (
+              <div>
+                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                  Card Side
+                </label>
+                <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setPrintSide('front')}
+                    className={`py-1 rounded text-xs font-semibold transition-colors ${
+                      printSide === 'front' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Front Side
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintSide('back')}
+                    className={`py-1 rounded text-xs font-semibold transition-colors ${
+                      printSide === 'back' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    Back Side
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                Print Scope ({validRecords.length} selected)
+              </label>
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                {(['all', 'range', 'pick'] as const).map((scope) => (
+                  <button
+                    key={scope}
+                    type="button"
+                    onClick={() => setPrintScope(scope)}
+                    className={`py-1 rounded text-[11px] font-semibold capitalize transition-colors ${
+                      printScope === scope ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {scope === 'all' ? 'All' : scope === 'range' ? 'Range' : 'Pick'}
+                  </button>
+                ))}
+              </div>
+
+              {printScope === 'range' && (
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <div>
+                    <span className="text-[10px] text-slate-500 block mb-0.5">From Card #</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, allValidRecords.length)}
+                      value={rangeFrom}
+                      onChange={(e) => setRangeFrom(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs text-center font-mono"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-slate-500 block mb-0.5">To Card #</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, allValidRecords.length)}
+                      value={rangeTo}
+                      onChange={(e) => setRangeTo(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs text-center font-mono"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {printScope === 'pick' && (
+                <div className="mt-2 border border-slate-200 rounded-lg bg-slate-50 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <input
+                      type="text"
+                      value={pickSearch}
+                      onChange={(e) => setPickSearch(e.target.value)}
+                      placeholder="Filter name / ADM..."
+                      className="flex-1 bg-white border border-slate-200 rounded px-2 py-1 text-[11px] outline-none focus:border-blue-500"
+                    />
+                    {pickedIds.length > 0 && (
                       <button
-                        onClick={() => deleteProfile(activeProfile.id)}
-                        className="p-1 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded transition-colors"
-                        title="Delete Profile"
+                        type="button"
+                        onClick={() => setPickedIds([])}
+                        className="text-[10px] text-rose-600 font-semibold px-1.5"
                       >
-                        <Trash2 size={14} />
+                        Clear
                       </button>
                     )}
                   </div>
+                  <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                    {allValidRecords
+                      .filter((r) => {
+                        if (!pickSearch.trim()) return true;
+                        const q = pickSearch.toLowerCase().trim();
+                        return (
+                          String(r.name || '').toLowerCase().includes(q) ||
+                          String(r.admNo || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map((r) => {
+                        const checked = pickedIds.includes(r.id);
+                        return (
+                          <label
+                            key={r.id}
+                            className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer hover:bg-white px-1.5 py-0.5 rounded"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setPickedIds((prev) =>
+                                  checked ? prev.filter((id) => id !== r.id) : [...prev, r.id]
+                                )
+                              }
+                              className="rounded text-blue-600"
+                            />
+                            <span className="truncate flex-1">{r.name || 'Student'}</span>
+                            <span className="font-mono text-[10px] text-slate-400">{r.admNo || ''}</span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Electron System Printer & Copies Selector */}
+          {isElectronEnv && (
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                  Target Printer
+                </label>
+                <button
+                  type="button"
+                  onClick={refreshPrinters}
+                  className="text-[10px] text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1"
+                  title="Refresh System Printers"
+                >
+                  <RefreshCw size={10} /> Refresh
+                </button>
+              </div>
+              <select
+                value={selectedPrinter}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedPrinter(val);
+                  updateProfile(activeProfile.id, { preferredPrinter: val || undefined });
+                }}
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-800 outline-none hover:border-slate-300 focus:bg-white focus:border-blue-500 shadow-xs font-medium"
+              >
+                <option value="">System Print Dialog (Ask Every Time)</option>
+                {printers.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.displayName}{p.isDefault ? ' (Default)' : ''}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!selectedPrinter}
+                    checked={Boolean(selectedPrinter && silentPrint)}
+                    onChange={(e) => setSilentPrint(e.target.checked)}
+                    className="rounded text-blue-600 disabled:opacity-40"
+                  />
+                  <span>Silent Direct Print</span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500">Copies:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={printCopies}
+                    onChange={(e) => setPrintCopies(Math.max(1, Math.min(99, parseInt(e.target.value, 10) || 1)))}
+                    className="w-12 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-xs text-center font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {printFormat === 'pvc_tray' ? (
+            /* ========================================================= */
+            /* HARDWARE PVC TRAY PROFILE SELECTION                       */
+            /* ========================================================= */
+            <>
+              {/* Active Saved Hardware Profile Selector */}
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                <div className="flex justify-between items-center">
+                  <label className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Calibration Profile
+                  </label>
+                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-semibold">
+                    Epson Tray
+                  </span>
                 </div>
                 <select
                   className="w-full bg-slate-50 border border-slate-200 rounded-lg p-2 text-xs text-slate-800 outline-none hover:border-slate-300 focus:bg-white focus:border-blue-500 shadow-xs font-medium"
@@ -719,85 +1141,12 @@ export function PrintSpooler() {
                     </option>
                   ))}
                 </select>
+                <p className="text-[10px] text-slate-500 leading-relaxed">
+                  Edit, persist, or share tray offsets in <strong>Settings → Hardware Profiles</strong> or launch the <strong>Wizard</strong> above.
+                </p>
               </div>
 
-              {/* Calibration Offsets Inputs (FSD §1.5 & §2.4) */}
-              <div className="space-y-3 pt-2 border-t border-slate-100">
-                <div className="flex justify-between items-center">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    Calibration Offsets
-                  </span>
-                  <span className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-semibold">
-                    Epson Tray
-                  </span>
-                </div>
-
-                {/* Offset X & Offset Y */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-[10px] text-slate-500 block mb-0.5 font-medium">Offset X (mm)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={activeProfile.offsetX}
-                      onChange={(e) => updateProfile(activeProfile.id, { offsetX: parseFloat(e.target.value) || 0 })}
-                      className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs w-full text-center text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 block mb-0.5 font-medium">Offset Y (mm)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={activeProfile.offsetY}
-                      onChange={(e) => updateProfile(activeProfile.id, { offsetY: parseFloat(e.target.value) || 0 })}
-                      className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs w-full text-center text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-
-                {/* Slot 2 Y Correction */}
-                <div>
-                  <span className="text-[10px] text-slate-500 block mb-0.5 font-medium">
-                    Slot 2 Vertical Correction (mm)
-                  </span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={activeProfile.slot2YCorrection}
-                    onChange={(e) =>
-                      updateProfile(activeProfile.id, { slot2YCorrection: parseFloat(e.target.value) || 0 })
-                    }
-                    className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs w-full text-center text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                  />
-                </div>
-
-                {/* Scale X & Scale Y Factors */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-[10px] text-slate-500 block mb-0.5 font-medium">Scale X (mm/100)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={activeProfile.scaleX}
-                      onChange={(e) => updateProfile(activeProfile.id, { scaleX: parseFloat(e.target.value) || 0 })}
-                      className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs w-full text-center text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-500 block mb-0.5 font-medium">Scale Y (mm/100)</span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={activeProfile.scaleY}
-                      onChange={(e) => updateProfile(activeProfile.id, { scaleY: parseFloat(e.target.value) || 0 })}
-                      className="bg-slate-50 border border-slate-200 rounded-lg p-1.5 text-xs w-full text-center text-slate-800 font-mono shadow-xs focus:bg-white focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Anchor Readouts */}
+              {/* Read-Only Active Anchor Summary */}
               <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 text-[11px] space-y-1 text-slate-500">
                 <div className="flex justify-between">
                   <span>Slot 1 Pos:</span>
@@ -814,7 +1163,7 @@ export function PrintSpooler() {
                 <div className="flex justify-between">
                   <span>Card Size:</span>
                   <span className="font-mono text-slate-800 font-semibold">
-                    {slot1Bounds.width.toFixed(1)} x {slot1Bounds.height.toFixed(1)} mm
+                    {slot1Bounds.width.toFixed(1)} × {slot1Bounds.height.toFixed(1)} mm
                   </span>
                 </div>
               </div>
@@ -908,6 +1257,45 @@ export function PrintSpooler() {
               </div>
             </>
           )}
+
+          {/* Optional PDF Watermark Controls (For Downloaded PDFs) */}
+          <div className="space-y-2 pt-2 border-t border-slate-100">
+            <label className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider cursor-pointer">
+              <span>PDF Watermark (Optional)</span>
+              <input
+                type="checkbox"
+                checked={watermarkEnabled}
+                onChange={(e) => setWatermarkEnabled(e.target.checked)}
+                className="rounded text-blue-600 focus:ring-blue-500 w-3.5 h-3.5"
+              />
+            </label>
+            {watermarkEnabled && (
+              <div className="space-y-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                <input
+                  type="text"
+                  value={watermarkText}
+                  onChange={(e) => setWatermarkText(e.target.value)}
+                  placeholder="PROOF COPY — NOT FOR PRODUCTION"
+                  className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-[11px] text-slate-800 outline-none focus:border-blue-500"
+                />
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                  <span>Opacity: {Math.round(watermarkOpacity * 100)}%</span>
+                  <input
+                    type="range"
+                    min={0.06}
+                    max={0.35}
+                    step={0.02}
+                    value={watermarkOpacity}
+                    onChange={(e) => setWatermarkOpacity(parseFloat(e.target.value))}
+                    className="w-24 accent-blue-600"
+                  />
+                </div>
+              </div>
+            )}
+            <p className="text-[10px] text-slate-400 leading-snug">
+              Applied to downloaded PDFs only; physical PVC tray prints remain clean.
+            </p>
+          </div>
         </div>
 
         {/* Footer Actions */}
@@ -1186,7 +1574,7 @@ export function PrintSpooler() {
                     }}
                   />
 
-              {/* Sheet Header */}
+              {/* Sheet Header (Clean, Minimal) */}
               <div
                 className="absolute text-slate-800"
                 style={{
@@ -1198,20 +1586,16 @@ export function PrintSpooler() {
                 <div className="flex justify-between items-start">
                   <div>
                     <h3 className="text-[12px] font-bold text-slate-900 tracking-tight leading-tight">
-                      WhizPoint ID • ID Verification & Archival Sheet
+                      {activeBatch?.name || 'Default Batch'} — Proof &amp; Verification Sheet
                     </h3>
                     <p className="text-[9px] text-slate-500 mt-0.5 font-medium">
-                      Batch: <strong className="text-slate-800">{activeBatch?.name || 'Default Batch'}</strong> |{' '}
-                      {validRecords.length} Total Cards | Normal A4 Paper Proof
+                      {validRecords.length} Cards &nbsp;|&nbsp; {liveTimestamp}
                     </p>
                   </div>
                   <div className="text-right">
-                    <span className="text-[11px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    <span className="text-[11px] font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                       Page {currentProofPage} of {totalProofPages}
                     </span>
-                    <p className="text-[8px] text-slate-400 mt-0.5 font-mono">
-                      Sheet {currentProofPage}/{totalProofPages}
-                    </p>
                   </div>
                 </div>
                 <div className="w-full h-[1px] bg-slate-200 mt-2" />
@@ -1276,18 +1660,44 @@ export function PrintSpooler() {
                 );
               })}
 
-              {/* Sheet Footer */}
-              <div
-                className="absolute text-slate-400 text-[8px] border-t border-slate-200 pt-1 flex justify-between items-center"
-                style={{
-                  bottom: '7mm',
-                  left: proofFilingMargin === 'left' ? '22mm' : '12mm',
-                  right: proofFilingMargin === 'right' ? '22mm' : '12mm',
-                }}
-              >
-                <span>WhizPoint ID • Production Proof & Archival Sheet • Standard A4 Normal Paper</span>
-                <span className="font-semibold text-slate-500">Confidential School Record</span>
-              </div>
+              {/* Optional Diagonal Watermark Preview Overlay */}
+              {watermarkEnabled && watermarkText.trim() && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
+                  <div
+                    className="font-black uppercase tracking-widest whitespace-nowrap"
+                    style={{
+                      transform: 'rotate(-38deg)',
+                      fontSize: watermarkText.length > 26 ? '24pt' : '32pt',
+                      color: `rgba(51, 65, 85, ${watermarkOpacity})`,
+                    }}
+                  >
+                    {watermarkText}
+                  </div>
+                </div>
+              )}
+
+              {/* Single Small Tenant Branding Footer */}
+              {showFooterOnProof && (
+                <div
+                  className="absolute text-slate-500 text-[8px] border-t border-slate-200 pt-1 flex justify-between items-center"
+                  style={{
+                    bottom: '7mm',
+                    left: proofFilingMargin === 'left' ? '22mm' : '12mm',
+                    right: proofFilingMargin === 'right' ? '22mm' : '12mm',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                    {logoDataUrl && (
+                      <img src={logoDataUrl} alt="Logo" className="w-3.5 h-3.5 object-contain" />
+                    )}
+                    <span>
+                      {businessName?.trim() || 'Proof Copy'}
+                      {taglineOrContact?.trim() ? ` • ${taglineOrContact.trim()}` : ''}
+                    </span>
+                  </span>
+                  <span className="text-slate-400 font-mono">Generated: {liveTimestamp}</span>
+                </div>
+              )}
             </div>
           </div>
         ) : viewMode === 'pair' ? (
@@ -1371,7 +1781,13 @@ export function PrintSpooler() {
           ) : (
             /* Single Mode Preview */
             <div className="flex flex-col items-center gap-4">
-              <div className="w-[500px] aspect-[86/54] bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden flex items-center justify-center">
+              <div
+                className={`${
+                  effectiveCardHeight > effectiveCardWidth
+                    ? 'w-[315px] aspect-[54/86]'
+                    : 'w-[500px] aspect-[86/54]'
+                } bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden flex items-center justify-center`}
+              >
                 {singlePreviewUrl ? (
                   <img
                     src={singlePreviewUrl}
@@ -1430,6 +1846,7 @@ export function PrintSpooler() {
         isCompleted={printModalState.isCompleted}
         savedFilename={printModalState.savedFilename}
         onOpenDocument={docResult ? handleOpenPdfDocument : undefined}
+        onSaveDocument={docResult ? handleSavePdfDocument : undefined}
         onPrintDirect={docResult ? handlePrintDirect : undefined}
       />
     </div>

@@ -14,8 +14,8 @@
 html, body, #root {
   height: 100%;
   margin: 0;
-  background-color: var(--color-slate-900);
-  color: white;
+  background-color: #f8fafc;
+  color: #1e293b;
   font-family: 'Inter', system-ui, sans-serif;
   overflow: hidden;
 }

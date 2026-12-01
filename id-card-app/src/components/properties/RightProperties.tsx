@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -6,8 +6,24 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  AlignJustify,
   Upload,
   RotateCcw,
+  Lock,
+  Unlock,
+  Eye,
+  EyeOff,
+  Layers,
+  SlidersHorizontal,
+  ArrowUp,
+  ArrowDown,
+  AlignHorizontalJustifyStart,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignVerticalJustifyStart,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  CopyCheck,
 } from 'lucide-react';
 import {
   useDesignStore,
@@ -16,6 +32,8 @@ import {
   type ShapeNode,
   type ImageNode,
   type IconNode,
+  type LineNode,
+  type BarcodeNode,
 } from '@/store/useDesignStore';
 
 function cn(...inputs: ClassValue[]) {
@@ -183,7 +201,58 @@ function TextProperties({ node, updateNode }: TextPropertiesProps) {
           >
             <AlignRight size={16} />
           </button>
+          <button
+            type="button"
+            title="Justify"
+            onClick={() => updateNode(node.id, { align: 'justify' })}
+            className={cn(
+              'flex-1 flex items-center justify-center py-1.5 rounded transition-colors',
+              node.align === 'justify'
+                ? 'bg-white text-blue-600 shadow-sm font-semibold'
+                : 'hover:bg-slate-200/60 text-slate-500'
+            )}
+          >
+            <AlignJustify size={16} />
+          </button>
         </div>
+      </div>
+
+      {/* Text Padding & Auto-Fit Options */}
+      <div className="space-y-2">
+        <div>
+          <label className="text-xs text-slate-500 font-medium block mb-1">Inner Padding</label>
+          <input
+            type="number"
+            min={0}
+            max={40}
+            value={node.padding ?? 4}
+            onChange={(e) => {
+              const val = parseFloat(e.target.value);
+              updateNode(node.id, { padding: isNaN(val) ? 4 : Math.max(0, Math.min(40, val)) });
+            }}
+            className="bg-slate-50 border border-slate-200 rounded-lg text-xs px-2.5 py-1.5 text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none w-full shadow-sm"
+          />
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-0.5">
+          <input
+            type="checkbox"
+            checked={Boolean(node.autoFit)}
+            onChange={(e) => updateNode(node.id, { autoFit: e.target.checked })}
+            className="rounded text-blue-600"
+          />
+          <span>Auto-shrink font to fit box</span>
+        </label>
+
+        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(node.wordWrap)}
+            onChange={(e) => updateNode(node.id, { wordWrap: e.target.checked })}
+            className="rounded text-blue-600"
+          />
+          <span>Wrap long text onto multiple lines</span>
+        </label>
       </div>
 
       {/* Box Styling: Background, Border & Curved Corners */}
@@ -244,6 +313,7 @@ interface ShapePropertiesProps {
 
 function ShapeProperties({ node, updateNode }: ShapePropertiesProps) {
   const isCircle = node.shapeType === 'circle' || node.shapeType === 'ellipse';
+  const isPolygon = node.shapeType === 'polygon';
 
   return (
     <div className="p-4 space-y-3">
@@ -254,18 +324,18 @@ function ShapeProperties({ node, updateNode }: ShapePropertiesProps) {
       {/* Shape Type Toggle */}
       <div>
         <label className="text-xs text-slate-500 font-medium block mb-1">Shape Type</label>
-        <div className="flex gap-1.5 p-1 bg-slate-100 rounded-lg">
+        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
           <button
             type="button"
             onClick={() => updateNode(node.id, { shapeType: 'rect' })}
             className={cn(
-              'flex-1 py-1 text-xs font-semibold rounded-md transition-colors',
-              !isCircle
+              'py-1 text-[11px] font-semibold rounded-md transition-colors',
+              !isCircle && !isPolygon
                 ? 'bg-white text-blue-600 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             )}
           >
-            Rectangle
+            Rect
           </button>
           <button
             type="button"
@@ -276,16 +346,52 @@ function ShapeProperties({ node, updateNode }: ShapePropertiesProps) {
               })
             }
             className={cn(
-              'flex-1 py-1 text-xs font-semibold rounded-md transition-colors',
+              'py-1 text-[11px] font-semibold rounded-md transition-colors',
               isCircle
                 ? 'bg-white text-blue-600 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             )}
           >
-            Circle / Oval
+            Circle
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              updateNode(node.id, {
+                shapeType: 'polygon',
+                sides: node.sides || 6,
+              })
+            }
+            className={cn(
+              'py-1 text-[11px] font-semibold rounded-md transition-colors',
+              isPolygon
+                ? 'bg-white text-blue-600 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            Polygon
           </button>
         </div>
       </div>
+
+      {isPolygon && (
+        <div>
+          <label className="text-xs text-slate-500 font-medium block mb-1">Polygon Sides</label>
+          <input
+            type="number"
+            min={3}
+            max={12}
+            value={node.sides ?? 6}
+            onChange={(e) => {
+              const val = parseInt(e.target.value, 10);
+              updateNode(node.id, {
+                sides: isNaN(val) ? 6 : Math.max(3, Math.min(12, val)),
+              });
+            }}
+            className="bg-slate-50 border border-slate-200 rounded-lg text-xs px-2.5 py-1.5 text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none w-full shadow-sm"
+          />
+        </div>
+      )}
 
       {/* Fill Color */}
       <ColorInput
@@ -710,41 +816,424 @@ function ImageProperties({ node, updateNode }: ImagePropertiesProps) {
 }
 
 export function RightProperties() {
+  const [rightTab, setRightTab] = useState<'properties' | 'layers'>('properties');
+
   const nodes = useDesignStore((state) => state.nodes);
   const selectedNodeId = useDesignStore((state) => state.selectedNodeId);
+  const selectedNodeIds = useDesignStore((state) => state.selectedNodeIds);
+  const selectNode = useDesignStore((state) => state.selectNode);
   const updateNode = useDesignStore((state) => state.updateNode);
   const deleteNode = useDesignStore((state) => state.deleteNode);
+  const deleteSelectedNodes = useDesignStore((state) => state.deleteSelectedNodes);
+  const duplicateSelectedNodes = useDesignStore((state) => state.duplicateSelectedNodes);
+  const alignNodes = useDesignStore((state) => state.alignNodes);
+  const distributeNodes = useDesignStore((state) => state.distributeNodes);
+  const bringForward = useDesignStore((state) => state.bringForward);
+  const sendBackward = useDesignStore((state) => state.sendBackward);
 
+  const activeSide = useDesignStore((state) => state.activeSide);
+  const switchSide = useDesignStore((state) => state.switchSide);
+  const frontBackground = useDesignStore((state) => state.frontBackground);
+  const backBackground = useDesignStore((state) => state.backBackground);
+  const setCardBackground = useDesignStore((state) => state.setCardBackground);
+  const cardWidth = useDesignStore((state) => state.cardWidth);
+  const cardHeight = useDesignStore((state) => state.cardHeight);
+  const setCardDimensions = useDesignStore((state) => state.setCardDimensions);
+  const triggerFitCard = useDesignStore((state) => state.triggerFitCard);
+
+  const activeBg = activeSide === 'front' ? frontBackground : backBackground;
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
+  const isMultiSelect = selectedNodeIds.length > 1;
 
-  if (!selectedNode) {
-    return (
-      <div className="w-64 bg-white border-l border-slate-200 shadow-sm flex flex-col flex-shrink-0 h-full">
-        <div className="p-3 border-b border-slate-200 font-semibold text-sm text-slate-800">
-          Properties
-        </div>
-        <div className="flex-1 flex items-center justify-center p-6 text-center text-xs text-slate-400">
-          Select an object to edit its properties
-        </div>
-      </div>
-    );
-  }
+  const getLayerDisplayName = (n: DesignNode): string => {
+    if (n.label) return n.label;
+    if (n.type === 'text') return (n as TextNode).text?.slice(0, 22) || 'Text';
+    if (n.type === 'image') return (n as ImageNode).isPhotoPlaceholder ? 'Student Photo' : 'Image';
+    if (n.type === 'icon') return (n as IconNode).iconName || 'Symbol';
+    if (n.type === 'barcode' || n.type === 'qr') return (n as BarcodeNode).format === 'qr' ? 'QR Code' : 'Barcode';
+    if (n.type === 'shape') return `Shape (${(n as ShapeNode).shapeType})`;
+    return 'Line';
+  };
 
   return (
     <div className="w-64 bg-white border-l border-slate-200 shadow-sm flex flex-col flex-shrink-0 h-full text-slate-800">
-      <div className="p-3 border-b border-slate-200 font-semibold text-sm text-slate-800 flex items-center justify-between">
-        <span>Properties</span>
-        <span className="text-[10px] font-mono uppercase tracking-wider text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-          {selectedNode.type}
-        </span>
+      {/* Top Panel Mode Switcher: Properties | Layers */}
+      <div className="p-2 border-b border-slate-200 bg-slate-50/70 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setRightTab('properties')}
+          className={cn(
+            'flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors',
+            rightTab === 'properties'
+              ? 'bg-white text-blue-600 shadow-xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900'
+          )}
+        >
+          <SlidersHorizontal size={13} /> Properties
+        </button>
+        <button
+          type="button"
+          onClick={() => setRightTab('layers')}
+          className={cn(
+            'flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors',
+            rightTab === 'layers'
+              ? 'bg-white text-blue-600 shadow-xs border border-slate-200/80'
+              : 'text-slate-600 hover:text-slate-900'
+          )}
+        >
+          <Layers size={13} /> Layers ({nodes.length})
+        </button>
       </div>
 
-      <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
-        {/* Transform Section (Common to ALL node types) */}
-        <div className="p-4 space-y-3">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold pb-1.5 border-b border-slate-100">
-            Transform
+      {rightTab === 'layers' ? (
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {nodes.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-400">
+              No elements on {activeSide} side yet.
+            </div>
+          ) : (
+            [...nodes].reverse().map((n) => {
+              const isSelected = selectedNodeIds.includes(n.id) || selectedNodeId === n.id;
+              return (
+                <div
+                  key={n.id}
+                  onClick={(e) => selectNode(n.id, e.shiftKey)}
+                  className={cn(
+                    'p-2 rounded-lg border text-xs flex items-center gap-1.5 cursor-pointer transition-colors group',
+                    isSelected
+                      ? 'bg-blue-50 border-blue-300 text-blue-900 font-semibold'
+                      : 'bg-white border-slate-200/80 hover:bg-slate-50 text-slate-700'
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateNode(n.id, { hidden: !n.hidden });
+                    }}
+                    className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                    title={n.hidden ? 'Show Layer' : 'Hide Layer'}
+                  >
+                    {n.hidden ? <EyeOff size={12} className="text-rose-500" /> : <Eye size={12} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      updateNode(n.id, { locked: !n.locked });
+                    }}
+                    className="p-1 text-slate-400 hover:text-slate-700 rounded"
+                    title={n.locked ? 'Unlock Layer' : 'Lock Layer'}
+                  >
+                    {n.locked ? <Lock size={12} className="text-amber-600" /> : <Unlock size={12} />}
+                  </button>
+                  <span className="flex-1 truncate text-[11px]">{getLayerDisplayName(n)}</span>
+                  <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        bringForward(n.id);
+                      }}
+                      className="p-0.5 text-slate-400 hover:text-blue-600"
+                      title="Bring Forward"
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sendBackward(n.id);
+                      }}
+                      className="p-0.5 text-slate-400 hover:text-blue-600"
+                      title="Send Backward"
+                    >
+                      <ArrowDown size={12} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : isMultiSelect ? (
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="pb-2 border-b border-slate-100 flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-800">{selectedNodeIds.length} Objects Selected</span>
+            <button
+              type="button"
+              onClick={() => selectNode(null)}
+              className="text-[11px] text-blue-600 hover:underline font-medium"
+            >
+              Clear
+            </button>
           </div>
+
+          <div>
+            <label className="text-[11px] uppercase tracking-wider text-slate-400 font-bold block mb-2">
+              Align Selection
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button type="button" onClick={() => alignNodes('left')} className="p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg flex justify-center" title="Align Left">
+                <AlignHorizontalJustifyStart size={14} />
+              </button>
+              <button type="button" onClick={() => alignNodes('center')} className="p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg flex justify-center" title="Align Center">
+                <AlignHorizontalJustifyCenter size={14} />
+              </button>
+              <button type="button" onClick={() => alignNodes('right')} className="p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg flex justify-center" title="Align Right">
+                <AlignHorizontalJustifyEnd size={14} />
+              </button>
+              <button type="button" onClick={() => alignNodes('top')} className="p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg flex justify-center" title="Align Top">
+                <AlignVerticalJustifyStart size={14} />
+              </button>
+              <button type="button" onClick={() => alignNodes('middle')} className="p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg flex justify-center" title="Align Middle">
+                <AlignVerticalJustifyCenter size={14} />
+              </button>
+              <button type="button" onClick={() => alignNodes('bottom')} className="p-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg flex justify-center" title="Align Bottom">
+                <AlignVerticalJustifyEnd size={14} />
+              </button>
+            </div>
+          </div>
+
+          {selectedNodeIds.length >= 3 && (
+            <div className="space-y-1.5">
+              <label className="text-[11px] uppercase tracking-wider text-slate-400 font-bold block">
+                Distribute Evenly
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => distributeNodes('horizontal')}
+                  className="py-1.5 px-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg text-xs font-medium"
+                >
+                  Horizontal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => distributeNodes('vertical')}
+                  className="py-1.5 px-2 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded-lg text-xs font-medium"
+                >
+                  Vertical
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <button
+              type="button"
+              onClick={() => duplicateSelectedNodes()}
+              className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <CopyCheck size={14} /> Duplicate Selected
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteSelectedNodes()}
+              className="w-full py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Trash2 size={14} /> Delete Selected
+            </button>
+          </div>
+        </div>
+      ) : !selectedNode ? (
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold pb-1.5 border-b border-slate-100">
+            Card Surface ({activeSide})
+          </div>
+
+          {/* Front / Back Switcher */}
+          <div>
+            <label className="text-xs text-slate-500 font-medium block mb-1">Active Card Side</label>
+            <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => switchSide('front')}
+                className={cn(
+                  'py-1 text-xs font-semibold rounded-md transition-colors',
+                  activeSide === 'front' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                )}
+              >
+                Front Side
+              </button>
+              <button
+                type="button"
+                onClick={() => switchSide('back')}
+                className={cn(
+                  'py-1 text-xs font-semibold rounded-md transition-colors',
+                  activeSide === 'back' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                )}
+              >
+                Back Side
+              </button>
+            </div>
+          </div>
+
+          {/* Card Orientation */}
+          <div>
+            <label className="text-xs text-slate-500 font-medium block mb-1">CR80 Orientation</label>
+            <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setCardDimensions(86, 54);
+                  triggerFitCard();
+                }}
+                className={cn(
+                  'py-1 text-xs font-semibold rounded-md transition-colors',
+                  cardWidth >= cardHeight ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                )}
+              >
+                Landscape
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCardDimensions(54, 86);
+                  triggerFitCard();
+                }}
+                className={cn(
+                  'py-1 text-xs font-semibold rounded-md transition-colors',
+                  cardHeight > cardWidth ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                )}
+              >
+                Portrait
+              </button>
+            </div>
+          </div>
+
+          {/* Background Type */}
+          <div>
+            <label className="text-xs text-slate-500 font-medium block mb-1">Background Style</label>
+            <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setCardBackground({ type: 'solid' })}
+                className={cn(
+                  'py-1 text-xs font-semibold rounded-md transition-colors',
+                  activeBg.type === 'solid' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                )}
+              >
+                Solid Color
+              </button>
+              <button
+                type="button"
+                onClick={() => setCardBackground({ type: 'gradient' })}
+                className={cn(
+                  'py-1 text-xs font-semibold rounded-md transition-colors',
+                  activeBg.type === 'gradient' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600'
+                )}
+              >
+                Gradient
+              </button>
+            </div>
+          </div>
+
+          <ColorInput
+            label={activeBg.type === 'gradient' ? 'Start Color' : 'Background Color'}
+            value={activeBg.color || '#ffffff'}
+            onChange={(color) => setCardBackground({ color })}
+          />
+
+          {activeBg.type === 'gradient' && (
+            <>
+              <ColorInput
+                label="End Color"
+                value={activeBg.gradientColor || '#f1f5f9'}
+                onChange={(gradientColor) => setCardBackground({ gradientColor })}
+              />
+              <div>
+                <label className="text-xs text-slate-500 font-medium block mb-1">Gradient Direction</label>
+                <select
+                  value={activeBg.gradientDirection || 'vertical'}
+                  onChange={(e) =>
+                    setCardBackground({
+                      gradientDirection: e.target.value as 'horizontal' | 'vertical' | 'diagonal',
+                    })
+                  }
+                  className="bg-slate-50 border border-slate-200 rounded-lg text-xs px-2.5 py-1.5 text-slate-800 w-full shadow-sm"
+                >
+                  <option value="vertical">Top → Bottom</option>
+                  <option value="horizontal">Left → Right</option>
+                  <option value="diagonal">Diagonal</option>
+                </select>
+              </div>
+            </>
+          )}
+
+          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-400 leading-relaxed">
+            Click any element on the canvas (or hold <strong className="text-slate-600">Shift</strong> to multi-select) to edit its properties.
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
+          {/* Header status + Layer Name + Lock */}
+          <div className="p-3 bg-slate-50/50 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                {selectedNode.type}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => updateNode(selectedNode.id, { hidden: !selectedNode.hidden })}
+                  title={selectedNode.hidden ? 'Show Object' : 'Hide Object'}
+                  className="p-1 rounded border bg-white border-slate-200 text-slate-500 hover:text-slate-800"
+                >
+                  {selectedNode.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateNode(selectedNode.id, { locked: !selectedNode.locked })}
+                  title={selectedNode.locked ? 'Unlock Object (Ctrl+L)' : 'Lock Object (Ctrl+L)'}
+                  className={cn(
+                    'p-1 rounded border text-xs transition-colors',
+                    selectedNode.locked
+                      ? 'bg-amber-50 border-amber-200 text-amber-700'
+                      : 'bg-white border-slate-200 text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  {selectedNode.locked ? <Lock size={12} /> : <Unlock size={12} />}
+                </button>
+              </div>
+            </div>
+            <input
+              type="text"
+              value={selectedNode.label || ''}
+              onChange={(e) => updateNode(selectedNode.id, { label: e.target.value })}
+              placeholder="Layer label (optional)..."
+              className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-800 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          {/* Transform Section (Common to ALL node types) */}
+          <div className="p-4 space-y-3">
+            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold pb-1.5 border-b border-slate-100">
+              Transform & Align to Card
+            </div>
+
+            {/* Quick Align to Card */}
+            <div className="grid grid-cols-6 gap-1">
+              <button type="button" onClick={() => alignNodes('left')} className="p-1.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded flex justify-center" title="Align Left Edge">
+                <AlignHorizontalJustifyStart size={13} />
+              </button>
+              <button type="button" onClick={() => alignNodes('center')} className="p-1.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded flex justify-center" title="Center Horizontally">
+                <AlignHorizontalJustifyCenter size={13} />
+              </button>
+              <button type="button" onClick={() => alignNodes('right')} className="p-1.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded flex justify-center" title="Align Right Edge">
+                <AlignHorizontalJustifyEnd size={13} />
+              </button>
+              <button type="button" onClick={() => alignNodes('top')} className="p-1.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded flex justify-center" title="Align Top Edge">
+                <AlignVerticalJustifyStart size={13} />
+              </button>
+              <button type="button" onClick={() => alignNodes('middle')} className="p-1.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded flex justify-center" title="Center Vertically">
+                <AlignVerticalJustifyCenter size={13} />
+              </button>
+              <button type="button" onClick={() => alignNodes('bottom')} className="p-1.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 rounded flex justify-center" title="Align Bottom Edge">
+                <AlignVerticalJustifyEnd size={13} />
+              </button>
+            </div>
 
           {/* Position X & Y */}
           <div className="grid grid-cols-2 gap-2">
@@ -827,11 +1316,12 @@ export function RightProperties() {
           <div className="pt-1">
             <button
               type="button"
+              disabled={Boolean(selectedNode.locked)}
               onClick={() => deleteNode(selectedNode.id)}
-              className="bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 w-full py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm"
+              className="bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200 w-full py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Trash2 size={14} />
-              <span>Delete Object</span>
+              <span>{selectedNode.locked ? 'Object Locked' : 'Delete Object'}</span>
             </button>
           </div>
         </div>
@@ -867,7 +1357,209 @@ export function RightProperties() {
             updateNode={updateNode}
           />
         )}
+
+        {/* LineNode Specific Section */}
+        {selectedNode.type === 'line' && (
+          <LineProperties
+            node={selectedNode as LineNode}
+            updateNode={updateNode}
+          />
+        )}
+
+        {/* Barcode / QR Node Specific Section */}
+        {(selectedNode.type === 'barcode' || selectedNode.type === 'qr') && (
+          <BarcodeProperties
+            node={selectedNode as BarcodeNode}
+            updateNode={updateNode}
+          />
+        )}
       </div>
+      )}
+    </div>
+  );
+}
+
+function LineProperties({
+  node,
+  updateNode,
+}: {
+  node: LineNode;
+  updateNode: (id: string, updates: Partial<DesignNode>) => void;
+}) {
+  const dashStyle = !node.dash || node.dash.length === 0 ? 'solid' : node.dash[0] <= 3 ? 'dotted' : 'dashed';
+
+  return (
+    <div className="p-4 space-y-3">
+      <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold pb-1.5 border-b border-slate-100">
+        Line & Arrow
+      </div>
+
+      <ColorInput
+        label="Line Color"
+        value={node.stroke || '#0f172a'}
+        onChange={(color) => updateNode(node.id, { stroke: color })}
+      />
+
+      <div>
+        <label className="text-xs text-slate-500 font-medium block mb-1">Line Thickness</label>
+        <input
+          type="number"
+          min={0.5}
+          max={20}
+          step={0.5}
+          value={node.strokeWidth ?? 2}
+          onChange={(e) => {
+            const val = parseFloat(e.target.value);
+            updateNode(node.id, {
+              strokeWidth: isNaN(val) ? 2 : Math.max(0.5, Math.min(20, val)),
+            });
+          }}
+          className="bg-slate-50 border border-slate-200 rounded-lg text-xs px-2.5 py-1.5 text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none w-full shadow-sm"
+        />
+      </div>
+
+      <div>
+        <label className="text-xs text-slate-500 font-medium block mb-1">Line Style</label>
+        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+          {(['solid', 'dashed', 'dotted'] as const).map((style) => (
+            <button
+              key={style}
+              type="button"
+              onClick={() =>
+                updateNode(node.id, {
+                  dash: style === 'solid' ? undefined : style === 'dashed' ? [8, 4] : [2, 4],
+                })
+              }
+              className={cn(
+                'py-1 text-[11px] font-semibold rounded-md capitalize transition-colors',
+                dashStyle === style ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              {style}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-2 pt-1">
+        <label className="text-xs text-slate-500 font-medium block">Arrowheads</label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+            <input
+              type="checkbox"
+              checked={Boolean(node.arrowStart)}
+              onChange={(e) => updateNode(node.id, { arrowStart: e.target.checked })}
+              className="rounded text-blue-600"
+            />
+            <span>Start Arrow</span>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+            <input
+              type="checkbox"
+              checked={Boolean(node.arrowEnd)}
+              onChange={(e) => updateNode(node.id, { arrowEnd: e.target.checked })}
+              className="rounded text-blue-600"
+            />
+            <span>End Arrow</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BarcodeProperties({
+  node,
+  updateNode,
+}: {
+  node: BarcodeNode;
+  updateNode: (id: string, updates: Partial<DesignNode>) => void;
+}) {
+  const format = node.format || (node.type === 'qr' ? 'qr' : 'code128');
+
+  return (
+    <div className="p-4 space-y-3">
+      <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+        <span className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+          {format === 'qr' ? 'QR Code' : 'Code 128 Barcode'}
+        </span>
+        <span className="bg-blue-50 text-blue-600 border border-blue-200 text-[10px] px-2 py-0.5 rounded-full font-medium">
+          Dynamic Data
+        </span>
+      </div>
+
+      <div>
+        <label className="text-xs text-slate-500 font-medium block mb-1">Encoding Format</label>
+        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+          <button
+            type="button"
+            onClick={() => updateNode(node.id, { type: 'barcode', format: 'code128' })}
+            className={cn(
+              'py-1 text-xs font-semibold rounded-md transition-colors',
+              format === 'code128' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            Code 128
+          </button>
+          <button
+            type="button"
+            onClick={() => updateNode(node.id, { type: 'qr', format: 'qr' })}
+            className={cn(
+              'py-1 text-xs font-semibold rounded-md transition-colors',
+              format === 'qr' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            )}
+          >
+            QR Code
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <label className="text-xs text-slate-500 font-medium block mb-1">Data Value / Placeholder</label>
+        <input
+          type="text"
+          value={node.value || ''}
+          onChange={(e) => updateNode(node.id, { value: e.target.value })}
+          placeholder="{{ADM_NO}}"
+          className="bg-slate-50 border border-slate-200 rounded-lg text-xs px-2.5 py-1.5 text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none w-full font-mono shadow-sm"
+        />
+        <div className="flex flex-wrap gap-1 mt-1.5">
+          {['{{ADM_NO}}', '{{NAME}}', '{{CLASS}}'].map((token) => (
+            <button
+              key={token}
+              type="button"
+              onClick={() => updateNode(node.id, { value: token })}
+              className="text-[10px] bg-slate-100 hover:bg-blue-50 hover:text-blue-600 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 font-mono transition-colors"
+            >
+              {token}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <ColorInput
+        label="Bars / Modules Color"
+        value={node.fill || '#0f172a'}
+        onChange={(color) => updateNode(node.id, { fill: color })}
+      />
+
+      <ColorInput
+        label="Background Color"
+        value={node.backgroundColor || '#ffffff'}
+        onChange={(color) => updateNode(node.id, { backgroundColor: color })}
+      />
+
+      {format === 'code128' && (
+        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            checked={node.showText ?? true}
+            onChange={(e) => updateNode(node.id, { showText: e.target.checked })}
+            className="rounded text-blue-600"
+          />
+          <span>Show human-readable text</span>
+        </label>
+      )}
     </div>
   );
 }

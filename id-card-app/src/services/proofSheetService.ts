@@ -1,12 +1,18 @@
 import { jsPDF } from 'jspdf';
-import { wrapPrintHtml } from './printDocumentService';
+import {
+  wrapPrintHtml,
+  formatRealTimeTimestamp,
+  drawPdfWatermark,
+  type PdfBrandingFooter,
+  type PdfWatermarkOptions,
+} from './printDocumentService';
 import {
   renderCardToCanvas,
   CR80_WIDTH_600DPI,
   CR80_HEIGHT_600DPI,
   type StudentRecord,
 } from './cardRenderer';
-import type { DesignNode } from '@/store/useDesignStore';
+import type { DesignNode, CardBackground } from '@/store/useDesignStore';
 
 function escapeHtml(str: string): string {
   return str
@@ -24,6 +30,9 @@ export interface ProofSheetOptions {
   showCardBorders?: boolean;
   schoolOrOrgName?: string;
   batchName?: string;
+  branding?: PdfBrandingFooter;
+  watermark?: PdfWatermarkOptions;
+  timestampStr?: string;
 }
 
 export interface CardSlotPosition {
@@ -37,18 +46,11 @@ export interface CardSlotPosition {
   captionY: number;
 }
 
-// Standard A4 dimensions in mm
 export const A4_WIDTH_MM = 210;
 export const A4_HEIGHT_MM = 297;
-
-// Standard CR80 dimensions in mm
-export const CR80_WIDTH_MM = 85.6;
+export const CR80_WIDTH_MM = 86.0;
 export const CR80_HEIGHT_MM = 54.0;
 
-/**
- * Calculates exact slot coordinates for 8 cards in a 2-column x 4-row layout on A4.
- * Accommodates an expanded filing punch margin (e.g. 22mm) on either the left or right side.
- */
 export function getProofSheetSlotPositions(
   filingMarginSide: 'left' | 'right' = 'left',
   filingMarginMm: number = 22.0
@@ -56,11 +58,9 @@ export function getProofSheetSlotPositions(
   const cardWidth = CR80_WIDTH_MM;
   const cardHeight = CR80_HEIGHT_MM;
   const colGap = 6.0;
-  const rowPitch = 62.0; // 54mm card + 4.5mm caption + 3.5mm gap
-  const topMargin = 22.0; // Header sits at 8mm - 19mm
+  const rowPitch = 62.0;
+  const topMargin = 22.0;
 
-  // Total horizontal space consumed by 2 cards and 1 gap: 85.6 + 6 + 85.6 = 177.2 mm
-  // If left filing margin = 22mm, right margin = 210 - 22 - 177.2 = 10.8mm
   const col0X =
     filingMarginSide === 'left'
       ? filingMarginMm
@@ -72,7 +72,6 @@ export function getProofSheetSlotPositions(
     const y = topMargin + row * rowPitch;
     const captionY = y + cardHeight + 3.2;
 
-    // Col 0
     slots.push({
       index: row * 2,
       col: 0,
@@ -84,7 +83,6 @@ export function getProofSheetSlotPositions(
       captionY,
     });
 
-    // Col 1
     slots.push({
       index: row * 2 + 1,
       col: 1,
@@ -101,20 +99,33 @@ export function getProofSheetSlotPositions(
 }
 
 /**
- * Generates an ultra-high-resolution multi-page A4 Proof & Filing Sheet PDF (8 cards per page).
+ * Generates an ultra-high-resolution multi-page A4 Proof & Filing Sheet PDF (8 cards per page)
+ * with minimal tenant-branded footer, real-time timestamp, and optional watermark.
  */
 export async function generateA4ProofSheetPdf(params: {
   records: StudentRecord[];
   nodes: DesignNode[];
   batchName?: string;
+  cardWidthMm?: number;
+  cardHeightMm?: number;
+  cardBackground?: CardBackground;
   options: ProofSheetOptions;
   onProgress?: (current: number, total: number) => void;
 }): Promise<{ doc: jsPDF; printHtml: string }> {
-  const { records, nodes, batchName = 'Batch', options, onProgress } = params;
+  const { records, nodes, batchName = 'Batch', cardWidthMm, cardHeightMm, cardBackground, options, onProgress } = params;
   const filingMarginSide = options.filingMarginSide || 'left';
   const filingMarginMm = options.filingMarginMm ?? 22.0;
   const showCaptions = options.showCaptions ?? true;
   const showCardBorders = options.showCardBorders ?? true;
+
+  const brandingName = (options.branding?.businessName || '').trim();
+  const brandingTagline = (options.branding?.taglineOrContact || '').trim();
+  const brandingLogo = options.branding?.logoDataUrl || null;
+  const showFooter = options.branding?.showFooter !== false;
+  const watermarkEnabled = Boolean(options.watermark?.enabled && options.watermark?.text?.trim());
+  const watermarkText = (options.watermark?.text || '').trim();
+  const watermarkOpacity = options.watermark?.opacity ?? 0.14;
+  const timestampStr = options.timestampStr || formatRealTimeTimestamp();
 
   const totalPages = Math.max(1, Math.ceil(records.length / 8));
   const slots = getProofSheetSlotPositions(filingMarginSide, filingMarginMm);
@@ -128,17 +139,14 @@ export async function generateA4ProofSheetPdf(params: {
   });
 
   doc.setDocumentProperties({
-    title: `WhizPoint ID - Proof Sheet - ${batchName}`,
-    subject: 'Student ID Verification & Archival Filing Proof Sheet (8 Cards / Page)',
-    author: 'WhizPoint ID',
-    creator: 'WhizPoint ID Maker',
+    title: `${batchName} - Proof Sheet`,
+    subject: 'ID Verification & Proof Sheet (8 Cards / Page)',
+    author: brandingName || 'ID Studio',
+    creator: brandingName || 'ID Studio',
   });
 
-  const currentDateStr = new Date().toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+  const marginLeft = filingMarginSide === 'left' ? 22 : 12;
+  const marginRight = filingMarginSide === 'left' ? 198 : 188;
 
   for (let page = 0; page < totalPages; page++) {
     if (page > 0) doc.addPage();
@@ -146,43 +154,27 @@ export async function generateA4ProofSheetPdf(params: {
 
     const pageRecords = records.slice(page * 8, (page + 1) * 8);
 
-    // ==========================================
-    // 1. PAGE HEADER (Batch Name, Date, Page X of Y)
-    // ==========================================
+    // 1. Clean, minimal document header (no heavy app branding)
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10.5);
-    doc.setTextColor(30, 41, 59); // slate-800
-    doc.text('WhizPoint ID • ID Verification & Archival Sheet', filingMarginSide === 'left' ? 22 : 12, 11);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`${batchName} — Proof & Verification Sheet`, marginLeft, 11);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
-    doc.setTextColor(100, 116, 139); // slate-500
-    doc.text(
-      `Batch: ${batchName}   |   ${records.length} Total Cards   |   Date: ${currentDateStr}`,
-      filingMarginSide === 'left' ? 22 : 12,
-      15.5
-    );
+    doc.setTextColor(100, 116, 139);
+    doc.text(`${records.length} Cards   |   ${timestampStr}`, marginLeft, 15.5);
 
-    // Page number (Right aligned)
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(51, 65, 85);
-    const pageText = `Page ${page + 1} of ${totalPages}`;
-    doc.text(pageText, filingMarginSide === 'left' ? 198 : 188, 11, { align: 'right' });
+    doc.text(`Page ${page + 1} of ${totalPages}`, marginRight, 11, { align: 'right' });
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(148, 163, 184);
-    doc.text(`Sheet ${page + 1}/${totalPages}`, filingMarginSide === 'left' ? 198 : 188, 15.5, { align: 'right' });
-
-    // Top Header Divider Line
-    doc.setDrawColor(226, 232, 240); // slate-200
+    doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.3);
     doc.line(10, 18, 200, 18);
 
-    // ==========================================
-    // 2. RENDER & EMBED 8 CR80 CARDS (600 DPI High-Fidelity Rendering)
-    // ==========================================
+    // 2. Render & embed 8 CR80 cards (600 DPI)
     const pageHtmlCards: string[] = [];
 
     for (let slotIdx = 0; slotIdx < slots.length; slotIdx++) {
@@ -191,42 +183,33 @@ export async function generateA4ProofSheetPdf(params: {
       const globalCardNumber = page * 8 + slotIdx + 1;
 
       if (record) {
-        // Ultra-High-Resolution 600 DPI rendering for razor-sharp text and graphics with lossless-level 0.98 JPEG embedding
         const cardCanvas = await renderCardToCanvas(nodes, record, {
           widthPx: CR80_WIDTH_600DPI,
           heightPx: CR80_HEIGHT_600DPI,
+          cardWidthMm,
+          cardHeightMm,
+          cardBackground,
           hideGuides: true,
           highlightUnmatched: true,
         });
 
         const imgData = cardCanvas.toDataURL('image/jpeg', 0.98);
-        doc.addImage(
-          imgData,
-          'JPEG',
-          slot.x,
-          slot.y,
-          slot.width,
-          slot.height,
-          undefined,
-          'FAST'
-        );
+        doc.addImage(imgData, 'JPEG', slot.x, slot.y, slot.width, slot.height, undefined, 'FAST');
 
-        // Thin cutting guide border around card
         if (showCardBorders) {
-          doc.setDrawColor(203, 213, 225); // slate-300
+          doc.setDrawColor(203, 213, 225);
           doc.setLineWidth(0.15);
           doc.rect(slot.x, slot.y, slot.width, slot.height, 'S');
         }
 
-        // Student Details Caption under card
-        const recName = record.name || record.fullName || record.Name || 'Student';
+        const recName = record.name || record.fullName || record.Name || 'Record';
         const recAdm = record.admNo || record.admissionNo || record.adm || record.adm_no || '';
-        const captionText = `#${globalCardNumber}  |  ${recName}${recAdm ? `  •  ADM: ${recAdm}` : ''}`;
+        const captionText = `#${globalCardNumber}  |  ${recName}${recAdm ? `  •  ${recAdm}` : ''}`;
 
         if (showCaptions) {
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(7);
-          doc.setTextColor(51, 65, 85); // slate-700
+          doc.setTextColor(51, 65, 85);
           doc.text(captionText, slot.x + slot.width / 2, slot.captionY, { align: 'center' });
         }
 
@@ -235,16 +218,14 @@ export async function generateA4ProofSheetPdf(params: {
             <img src="${imgData}" style="width: 100%; height: 100%; object-fit: fill; display: block;" />
           </div>
           ${showCaptions ? `
-            <div style="position: absolute; left: ${slot.x}mm; top: ${slot.captionY - 2.5}mm; width: ${slot.width}mm; text-align: center; font-size: 7pt; font-weight: bold; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
+            <div style="position: absolute; left: ${slot.x}mm; top: ${slot.captionY - 2.5}mm; width: ${slot.width}mm; text-align: center; font-size: 7pt; font-weight: bold; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
               ${escapeHtml(captionText)}
             </div>
           ` : ''}
         `);
       } else {
-        // Empty placeholder card slot (on last page if less than 8 records)
-        doc.setDrawColor(226, 232, 240); // slate-200
+        doc.setDrawColor(226, 232, 240);
         doc.setLineWidth(0.2);
-        // Dashed outline
         const docAny = doc as any;
         if (typeof docAny.setLineDashPattern === 'function') {
           docAny.setLineDashPattern([1.5, 1.5], 0);
@@ -252,7 +233,6 @@ export async function generateA4ProofSheetPdf(params: {
           docAny.setLineDash([1.5, 1.5], 0);
         }
         doc.rect(slot.x, slot.y, slot.width, slot.height, 'S');
-        // Reset line dash
         if (typeof docAny.setLineDashPattern === 'function') {
           docAny.setLineDashPattern([], 0);
         } else if (typeof docAny.setLineDash === 'function') {
@@ -262,65 +242,94 @@ export async function generateA4ProofSheetPdf(params: {
         doc.setFont('helvetica', 'italic');
         doc.setFontSize(7.5);
         doc.setTextColor(203, 213, 225);
-        doc.text('— Card Slot Empty —', slot.x + slot.width / 2, slot.y + slot.height / 2, {
-          align: 'center',
-        });
+        doc.text('— Empty Slot —', slot.x + slot.width / 2, slot.y + slot.height / 2, { align: 'center' });
 
         pageHtmlCards.push(`
-          <div style="position: absolute; left: ${slot.x}mm; top: ${slot.y}mm; width: ${slot.width}mm; height: ${slot.height}mm; border: 0.2mm dashed #e2e8f0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 7.5pt; color: #cbd5e1; font-style: italic; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
-            — Card Slot Empty —
+          <div style="position: absolute; left: ${slot.x}mm; top: ${slot.y}mm; width: ${slot.width}mm; height: ${slot.height}mm; border: 0.2mm dashed #e2e8f0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-size: 7.5pt; color: #cbd5e1; font-style: italic;">
+            — Empty Slot —
           </div>
         `);
       }
     }
 
-    // ==========================================
-    // 4. PAGE FOOTER
-    // ==========================================
-    doc.setDrawColor(226, 232, 240);
-    doc.setLineWidth(0.2);
-    doc.line(10, 284, 200, 284);
+    // 3. Optional diagonal watermark
+    if (watermarkEnabled) {
+      drawPdfWatermark(doc, watermarkText, watermarkOpacity);
+    }
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(148, 163, 184); // slate-400
-    doc.text(
-      'WhizPoint ID • Production Proof & Archival Sheet • Verified Offline Production',
-      filingMarginSide === 'left' ? 22 : 12,
-      289
-    );
-    doc.text('Confidential School Record', filingMarginSide === 'left' ? 198 : 188, 289, {
-      align: 'right',
-    });
+    // 4. Single small branding footer (tenant logo + business name + real-time timestamp)
+    if (showFooter) {
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.2);
+      doc.line(10, 284, 200, 284);
+
+      let textStartX = marginLeft;
+      if (brandingLogo) {
+        try {
+          const fmt = brandingLogo.includes('image/jpeg') || brandingLogo.includes('image/jpg') ? 'JPEG' : 'PNG';
+          doc.addImage(brandingLogo, fmt, marginLeft, 285.6, 5, 5);
+          textStartX = marginLeft + 6.5;
+        } catch {
+          // Non-blocking fallback if logo format unsupported by jsPDF
+        }
+      }
+
+      const footerBrandText = brandingName
+        ? (brandingTagline ? `${brandingName}  •  ${brandingTagline}` : brandingName)
+        : 'Proof Copy';
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
+      doc.setTextColor(71, 85, 105);
+      doc.text(footerBrandText, textStartX, 289.2);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Generated: ${timestampStr}`, marginRight, 289.2, { align: 'right' });
+    }
+
+    const htmlFooterBrand = brandingName
+      ? (brandingTagline ? `${escapeHtml(brandingName)} • ${escapeHtml(brandingTagline)}` : escapeHtml(brandingName))
+      : 'Proof Copy';
 
     htmlPages.push(`
       <div class="print-page">
-        <!-- Header -->
-        <div style="position: absolute; left: ${filingMarginSide === 'left' ? 22 : 12}mm; top: 8mm; right: ${filingMarginSide === 'left' ? 12 : 22}mm; height: 10mm; display: flex; justify-content: space-between; align-items: flex-start; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
+        <div style="position: absolute; left: ${marginLeft}mm; top: 8mm; right: ${filingMarginSide === 'left' ? 12 : 22}mm; height: 10mm; display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
-            <div style="font-size: 10.5pt; font-weight: bold; color: #1e293b;">WhizPoint ID • ID Verification &amp; Archival Sheet</div>
-            <div style="font-size: 8pt; color: #64748b; margin-top: 2px;">Batch: ${escapeHtml(batchName)} &nbsp;|&nbsp; ${records.length} Total Cards &nbsp;|&nbsp; Date: ${currentDateStr}</div>
+            <div style="font-size: 10.5pt; font-weight: bold; color: #1e293b;">${escapeHtml(batchName)} — Proof &amp; Verification Sheet</div>
+            <div style="font-size: 8pt; color: #64748b; margin-top: 2px;">${records.length} Cards &nbsp;|&nbsp; ${escapeHtml(timestampStr)}</div>
           </div>
           <div style="text-align: right;">
             <div style="font-size: 9pt; font-weight: bold; color: #334155;">Page ${page + 1} of ${totalPages}</div>
-            <div style="font-size: 7.5pt; color: #94a3b8; margin-top: 2px;">Sheet ${page + 1}/${totalPages}</div>
           </div>
         </div>
         <div style="position: absolute; left: 10mm; right: 10mm; top: 18mm; border-bottom: 0.3mm solid #e2e8f0;"></div>
 
-        <!-- Cards -->
         ${pageHtmlCards.join('\n')}
 
-        <!-- Footer -->
-        <div style="position: absolute; left: 10mm; right: 10mm; top: 284mm; border-bottom: 0.2mm solid #e2e8f0;"></div>
-        <div style="position: absolute; left: ${filingMarginSide === 'left' ? 22 : 12}mm; right: ${filingMarginSide === 'left' ? 12 : 22}mm; top: 286mm; display: flex; justify-content: space-between; font-size: 6.5pt; color: #94a3b8; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;">
-          <span>WhizPoint ID • Production Proof &amp; Archival Sheet • Verified Offline Production</span>
-          <span>Confidential School Record</span>
-        </div>
+        ${watermarkEnabled ? `
+          <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden;">
+            <div style="transform: rotate(-38deg); font-size: ${watermarkText.length > 26 ? '26pt' : '34pt'}; font-weight: 800; color: rgba(51, 65, 85, ${watermarkOpacity}); white-space: nowrap; letter-spacing: 0.06em;">
+              ${escapeHtml(watermarkText)}
+            </div>
+          </div>
+        ` : ''}
+
+        ${showFooter ? `
+          <div style="position: absolute; left: 10mm; right: 10mm; top: 284mm; border-bottom: 0.2mm solid #e2e8f0;"></div>
+          <div style="position: absolute; left: ${marginLeft}mm; right: ${filingMarginSide === 'left' ? 12 : 22}mm; top: 285.5mm; display: flex; justify-content: space-between; align-items: center; font-size: 6.8pt; color: #64748b;">
+            <span style="display: inline-flex; align-items: center; gap: 2mm; font-weight: 600;">
+              ${brandingLogo ? `<img src="${brandingLogo}" style="width: 4.5mm; height: 4.5mm; object-fit: contain;" />` : ''}
+              ${htmlFooterBrand}
+            </span>
+            <span style="color: #94a3b8;">Generated: ${escapeHtml(timestampStr)}</span>
+          </div>
+        ` : ''}
       </div>
     `);
   }
 
-  const printHtml = wrapPrintHtml(htmlPages.join('\n'), `WhizPoint ID - Proof Sheet - ${batchName}`);
+  const printHtml = wrapPrintHtml(htmlPages.join('\n'), `${batchName} - Proof Sheet`);
   return { doc, printHtml };
 }

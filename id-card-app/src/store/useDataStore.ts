@@ -1,8 +1,15 @@
 import { create } from 'zustand';
-import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
+import { persist, createJSONStorage } from 'zustand/middleware';
 import type { StudentRecord } from '@/services/cardRenderer';
+import {
+  createIndexedDBStorage,
+  savePhotoBlob,
+  loadPhotoBlobs,
+  deletePhotoBlob,
+} from '@/services/idbStorage';
+import { createUniqueId } from './useDesignStore';
 
-export type StatusFilter = 'all' | 'valid' | 'failed' | 'pending';
+export type StatusFilter = 'all' | 'valid' | 'failed' | 'pending' | 'unprinted' | 'printed';
 
 export interface Batch {
   id: string;
@@ -13,6 +20,47 @@ export interface Batch {
   photoDirectory: string | null;
   columns: string[];
   rows: StudentRecord[];
+}
+
+// Separate large base64/dataURL photos into the dedicated IndexedDB `photos` store
+// while keeping lightweight key references (`photoKey`) inside the serialized batch JSON.
+function dehydrateRowsForStorage(rows: StudentRecord[]): StudentRecord[] {
+  return rows.map((row) => {
+    if (row.photoSrc && row.photoSrc.startsWith('data:')) {
+      const photoKey = row.photoKey || `photo_${row.id}`;
+      void savePhotoBlob(photoKey, row.photoSrc);
+      return {
+        ...row,
+        photoKey,
+        photoSrc: `__idb__:${photoKey}`,
+      };
+    }
+    return row;
+  });
+}
+
+async function hydrateBatchPhotos(batch: Batch): Promise<StudentRecord[]> {
+  const keysToLoad: string[] = [];
+  for (const row of batch.rows) {
+    if (typeof row.photoSrc === 'string' && row.photoSrc.startsWith('__idb__:')) {
+      keysToLoad.push(row.photoSrc.slice('__idb__:'.length));
+    } else if (!row.photoSrc && row.photoKey) {
+      keysToLoad.push(row.photoKey);
+    }
+  }
+  if (keysToLoad.length === 0) return batch.rows;
+
+  const loaded = await loadPhotoBlobs(keysToLoad);
+  return batch.rows.map((row) => {
+    const key =
+      typeof row.photoSrc === 'string' && row.photoSrc.startsWith('__idb__:')
+        ? row.photoSrc.slice('__idb__:'.length)
+        : row.photoKey;
+    if (key && loaded.has(key)) {
+      return { ...row, photoSrc: loaded.get(key)! };
+    }
+    return row;
+  });
 }
 
 interface DataState {
@@ -38,6 +86,10 @@ interface DataState {
   addRow: (row: StudentRecord) => void;
   updateRow: (id: string, updates: Partial<StudentRecord>) => void;
   deleteRow: (id: string) => void;
+  deleteRows: (ids: string[]) => void;
+  markRecordsPrinted: (ids: string[]) => void;
+  resetRecordsPrintStatus: (ids: string[]) => void;
+  splitActiveBatchByColumn: (columnName: string) => number;
   setPhotoDirectory: (dir: string | null) => void;
   setActiveRowIndex: (index: number) => void;
   setSearchQuery: (query: string) => void;
@@ -47,113 +99,6 @@ interface DataState {
   updatePhotoAdjustments: (rowId: string, adjustments: { zoom: number; offsetX: number; offsetY: number }) => void;
   replacePhoto: (rowId: string, photoSrc: string) => void;
 }
-
-/**
- * High-capacity IndexedDB storage engine for Zustand persistence.
- * Prevents localStorage 5MB QuotaExceededError when saving full student batches with high-res photos.
- */
-const indexedDBStorage: StateStorage = {
-  getItem: async (name: string): Promise<string | null> => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      try {
-        return localStorage.getItem(name);
-      } catch {
-        return null;
-      }
-    }
-    return new Promise((resolve) => {
-      try {
-        const req = window.indexedDB.open('WhizPointID_Database', 1);
-        req.onupgradeneeded = () => {
-          if (!req.result.objectStoreNames.contains('keyval')) {
-            req.result.createObjectStore('keyval');
-          }
-        };
-        req.onsuccess = () => {
-          const db = req.result;
-          const tx = db.transaction('keyval', 'readonly');
-          const store = tx.objectStore('keyval');
-          const getReq = store.get(name);
-          getReq.onsuccess = () => {
-            if (getReq.result != null) {
-              resolve(getReq.result);
-            } else {
-              // Migration check: retrieve legacy localStorage if available
-              try {
-                const legacy = localStorage.getItem('data-storage');
-                resolve(legacy ?? null);
-              } catch {
-                resolve(null);
-              }
-            }
-          };
-          getReq.onerror = () => resolve(null);
-        };
-        req.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  },
-  setItem: async (name: string, value: string): Promise<void> => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      try {
-        localStorage.setItem(name, value);
-      } catch {}
-      return;
-    }
-    return new Promise((resolve) => {
-      try {
-        const req = window.indexedDB.open('WhizPointID_Database', 1);
-        req.onupgradeneeded = () => {
-          if (!req.result.objectStoreNames.contains('keyval')) {
-            req.result.createObjectStore('keyval');
-          }
-        };
-        req.onsuccess = () => {
-          const db = req.result;
-          const tx = db.transaction('keyval', 'readwrite');
-          const store = tx.objectStore('keyval');
-          const putReq = store.put(value, name);
-          putReq.onsuccess = () => resolve();
-          putReq.onerror = () => resolve();
-        };
-        req.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
-  },
-  removeItem: async (name: string): Promise<void> => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-      try {
-        localStorage.removeItem(name);
-      } catch {}
-      return;
-    }
-    return new Promise((resolve) => {
-      try {
-        const req = window.indexedDB.open('WhizPointID_Database', 1);
-        req.onupgradeneeded = () => {
-          if (!req.result.objectStoreNames.contains('keyval')) {
-            req.result.createObjectStore('keyval');
-          }
-        };
-        req.onsuccess = () => {
-          const db = req.result;
-          const tx = db.transaction('keyval', 'readwrite');
-          const store = tx.objectStore('keyval');
-          const delReq = store.delete(name);
-          delReq.onsuccess = () => resolve();
-          delReq.onerror = () => resolve();
-        };
-        req.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
-  },
-};
 
 export const useDataStore = create<DataState>()(
   persist(
@@ -168,7 +113,7 @@ export const useDataStore = create<DataState>()(
       statusFilter: 'all',
 
       createBatch: (name, columns, rows, templateId, templateName) => {
-        const id = `batch_${Date.now()}`;
+        const id = createUniqueId('batch');
         const newBatch: Batch = {
           id,
           name: name.trim() || `Batch ${get().batches.length + 1}`,
@@ -202,10 +147,24 @@ export const useDataStore = create<DataState>()(
             photoDirectory: batch.photoDirectory,
             activeRowIndex: 0,
           });
+          void hydrateBatchPhotos(batch).then((hydratedRows) => {
+            if (get().activeBatchId === id && hydratedRows !== batch.rows) {
+              set((state) => ({
+                rows: hydratedRows,
+                batches: state.batches.map((b) => (b.id === id ? { ...b, rows: hydratedRows } : b)),
+              }));
+            }
+          });
         }
       },
 
       deleteBatch: (id) => {
+        const batchToDelete = get().batches.find((b) => b.id === id);
+        if (batchToDelete) {
+          for (const r of batchToDelete.rows) {
+            if (r.photoKey) void deletePhotoBlob(r.photoKey);
+          }
+        }
         set((state) => {
           const remaining = state.batches.filter((b) => b.id !== id);
           const nextActive = remaining.length > 0 ? remaining[0] : null;
@@ -280,7 +239,9 @@ export const useDataStore = create<DataState>()(
           };
         }),
 
-      deleteRow: (id) =>
+      deleteRow: (id) => {
+        const target = get().rows.find((r) => r.id === id);
+        if (target?.photoKey) void deletePhotoBlob(target.photoKey);
         set((state) => {
           const newRows = state.rows.filter((r) => r.id !== id);
           const newIndex = Math.max(0, Math.min(state.activeRowIndex, newRows.length - 1));
@@ -292,7 +253,111 @@ export const useDataStore = create<DataState>()(
               ? state.batches.map((b) => (b.id === activeId ? { ...b, rows: newRows } : b))
               : state.batches,
           };
-        }),
+        });
+      },
+
+      deleteRows: (ids) => {
+        const idSet = new Set(ids);
+        if (idSet.size === 0) return;
+        for (const r of get().rows) {
+          if (idSet.has(r.id) && r.photoKey) {
+            void deletePhotoBlob(r.photoKey);
+          }
+        }
+        set((state) => {
+          const newRows = state.rows.filter((r) => !idSet.has(r.id));
+          const newIndex = Math.max(0, Math.min(state.activeRowIndex, newRows.length - 1));
+          const activeId = state.activeBatchId;
+          return {
+            rows: newRows,
+            activeRowIndex: newIndex,
+            batches: activeId
+              ? state.batches.map((b) => (b.id === activeId ? { ...b, rows: newRows } : b))
+              : state.batches,
+          };
+        });
+      },
+
+      markRecordsPrinted: (ids) => {
+        const idSet = new Set(ids);
+        if (idSet.size === 0) return;
+        const now = new Date().toISOString();
+        set((state) => {
+          const newRows = state.rows.map((r) =>
+            idSet.has(r.id)
+              ? { ...r, printCount: (r.printCount || 0) + 1, lastPrintedAt: now }
+              : r
+          );
+          const activeId = state.activeBatchId;
+          return {
+            rows: newRows,
+            batches: activeId
+              ? state.batches.map((b) => (b.id === activeId ? { ...b, rows: newRows } : b))
+              : state.batches,
+          };
+        });
+      },
+
+      resetRecordsPrintStatus: (ids) => {
+        const idSet = new Set(ids);
+        if (idSet.size === 0) return;
+        set((state) => {
+          const newRows = state.rows.map((r) =>
+            idSet.has(r.id) ? { ...r, printCount: 0, lastPrintedAt: undefined } : r
+          );
+          const activeId = state.activeBatchId;
+          return {
+            rows: newRows,
+            batches: activeId
+              ? state.batches.map((b) => (b.id === activeId ? { ...b, rows: newRows } : b))
+              : state.batches,
+          };
+        });
+      },
+
+      splitActiveBatchByColumn: (columnName) => {
+        const state = get();
+        const activeBatch = state.batches.find((b) => b.id === state.activeBatchId);
+        if (!activeBatch || state.rows.length === 0) return 0;
+
+        const groups = new Map<string, StudentRecord[]>();
+        for (const r of state.rows) {
+          const rawVal = r[columnName];
+          const groupKey = rawVal != null && String(rawVal).trim() !== '' ? String(rawVal).trim() : 'Unassigned';
+          if (!groups.has(groupKey)) groups.set(groupKey, []);
+          const { photoKey: _oldKey, ...rest } = r;
+          groups.get(groupKey)!.push({
+            ...rest,
+            id: createUniqueId('row'),
+          });
+        }
+
+        if (groups.size <= 1) return 0;
+        const createdBatches: Batch[] = [];
+        for (const [label, groupRows] of groups.entries()) {
+          createdBatches.push({
+            id: createUniqueId('batch'),
+            name: `${activeBatch.name} — ${label}`,
+            templateId: activeBatch.templateId,
+            templateName: activeBatch.templateName,
+            createdAt: new Date().toISOString(),
+            photoDirectory: activeBatch.photoDirectory,
+            columns: [...activeBatch.columns],
+            rows: groupRows,
+          });
+        }
+
+        const first = createdBatches[0];
+        set({
+          batches: [...createdBatches, ...state.batches],
+          activeBatchId: first.id,
+          columns: first.columns,
+          rows: first.rows,
+          activeRowIndex: 0,
+          photoDirectory: first.photoDirectory,
+        });
+        return createdBatches.length;
+      },
 
       setPhotoDirectory: (dir) => {
         set({ photoDirectory: dir });
@@ -355,14 +420,42 @@ export const useDataStore = create<DataState>()(
     }),
     {
       name: 'whizpoint-data-storage',
-      storage: createJSONStorage(() => indexedDBStorage),
+      storage: createJSONStorage(() => createIndexedDBStorage('data-storage')),
       partialize: (state) => ({
-        batches: state.batches,
+        batches: state.batches.map((b) => ({
+          ...b,
+          rows: dehydrateRowsForStorage(b.rows || []),
+        })),
         activeBatchId: state.activeBatchId,
-        columns: state.columns,
-        rows: state.rows,
-        photoDirectory: state.photoDirectory,
+        ...(state.activeBatchId
+          ? {}
+          : {
+              columns: state.columns,
+              rows: dehydrateRowsForStorage(state.rows),
+              photoDirectory: state.photoDirectory,
+            }),
       }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        const activeBatch =
+          state.batches.find((b) => b.id === state.activeBatchId) || state.batches[0];
+        if (activeBatch) {
+          state.activeBatchId = activeBatch.id;
+          state.columns = activeBatch.columns || [];
+          state.rows = activeBatch.rows || [];
+          state.photoDirectory = activeBatch.photoDirectory ?? null;
+
+          // Hydrate stored photo blobs asynchronously into active state
+          void hydrateBatchPhotos(activeBatch).then((hydratedRows) => {
+            useDataStore.setState((curr) => ({
+              rows: curr.activeBatchId === activeBatch.id ? hydratedRows : curr.rows,
+              batches: curr.batches.map((b) =>
+                b.id === activeBatch.id ? { ...b, rows: hydratedRows } : b
+              ),
+            }));
+          });
+        }
+      },
     }
   )
 );

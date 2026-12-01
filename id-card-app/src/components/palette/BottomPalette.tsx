@@ -1,5 +1,13 @@
 import { useState } from 'react';
-import { useDesignStore, type ShapeNode, type TextNode, type LineNode, type IconNode, type ImageNode } from '@/store/useDesignStore';
+import {
+  useDesignStore,
+  type ShapeNode,
+  type TextNode,
+  type LineNode,
+  type IconNode,
+  type ImageNode,
+  type BarcodeNode,
+} from '@/store/useDesignStore';
 import { ChevronDown, ChevronUp, Palette, Sliders, Pipette, HelpCircle } from 'lucide-react';
 
 export function BottomPalette() {
@@ -48,6 +56,11 @@ export function BottomPalette() {
       currentFill = im.placeholderBg || '#f8fafc';
       currentStroke = im.borderColor || 'transparent';
       currentOpacity = im.opacity ?? 1;
+    } else if (selectedNode.type === 'barcode' || selectedNode.type === 'qr') {
+      const bc = selectedNode as BarcodeNode;
+      currentFill = bc.fill || '#0f172a';
+      currentStroke = bc.backgroundColor || '#ffffff';
+      currentOpacity = bc.opacity ?? 1;
     }
   }
 
@@ -83,6 +96,8 @@ export function BottomPalette() {
     if (!selectedNodeId || !selectedNode) return;
     if (selectedNode.type === 'shape' || selectedNode.type === 'text' || selectedNode.type === 'icon') {
       updateNode(selectedNodeId, { fill: color });
+    } else if (selectedNode.type === 'barcode' || selectedNode.type === 'qr') {
+      updateNode(selectedNodeId, { fill: color === 'transparent' ? '#0f172a' : color });
     } else if (selectedNode.type === 'image' && (selectedNode as ImageNode).isPhotoPlaceholder) {
       updateNode(selectedNodeId, { placeholderBg: color });
     } else if (selectedNode.type === 'line') {
@@ -116,6 +131,8 @@ export function BottomPalette() {
         stroke: color,
         strokeWidth: color === 'transparent' ? 0 : (selectedNode as TextNode).strokeWidth || 1,
       });
+    } else if (selectedNode.type === 'barcode' || selectedNode.type === 'qr') {
+      updateNode(selectedNodeId, { backgroundColor: color });
     }
   };
 
@@ -125,8 +142,12 @@ export function BottomPalette() {
     if (target === 'fill') {
       if (selectedNode.type === 'shape' || selectedNode.type === 'text' || selectedNode.type === 'icon') {
         updateNode(selectedNodeId, { fill: color });
+      } else if (selectedNode.type === 'barcode' || selectedNode.type === 'qr') {
+        updateNode(selectedNodeId, { fill: color === 'transparent' ? '#0f172a' : color });
       } else if (selectedNode.type === 'image' && (selectedNode as ImageNode).isPhotoPlaceholder) {
         updateNode(selectedNodeId, { placeholderBg: color });
+      } else if (selectedNode.type === 'line') {
+        updateNode(selectedNodeId, { stroke: color });
       }
     } else {
       if (selectedNode.type === 'shape' || selectedNode.type === 'text') {
@@ -143,6 +164,8 @@ export function BottomPalette() {
         });
       } else if (selectedNode.type === 'line') {
         updateNode(selectedNodeId, { stroke: color });
+      } else if (selectedNode.type === 'barcode' || selectedNode.type === 'qr') {
+        updateNode(selectedNodeId, { backgroundColor: color });
       }
     }
   };
@@ -163,7 +186,7 @@ export function BottomPalette() {
           <Palette size={12} /> Show Quick Palette <ChevronUp size={12} />
         </button>
         <div className="text-[11px] text-slate-500">
-          Standard CR80: {cardWidth} × {cardHeight} mm @ 300 DPI (1016 × 638 px)
+          Standard CR80: {cardWidth} × {cardHeight} mm @ 600 DPI (2032 × 1276 px)
         </div>
       </div>
     );
