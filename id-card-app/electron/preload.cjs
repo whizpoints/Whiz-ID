@@ -57,6 +57,13 @@ const api = {
   brandingGet: () => ipcRenderer.invoke('branding:get'),
   brandingSave: (updates) => ipcRenderer.invoke('branding:save', updates),
 
+  // License activation, seat management and offline lease
+  licenseGetStatus: () => ipcRenderer.invoke('license:getStatus'),
+  licenseRefresh: () => ipcRenderer.invoke('license:refresh'),
+  licenseActivate: (key) => ipcRenderer.invoke('license:activate', key),
+  licenseDeactivate: () => ipcRenderer.invoke('license:deactivate'),
+  licenseGetInfo: () => ipcRenderer.invoke('license:getInfo'),
+
   setupGetState: () => ipcRenderer.invoke('setup:getState'),
   setupComplete: (brandingUpdates) => ipcRenderer.invoke('setup:complete', brandingUpdates),
   setupProbeEnvironment: () => ipcRenderer.invoke('setup:probeEnvironment'),

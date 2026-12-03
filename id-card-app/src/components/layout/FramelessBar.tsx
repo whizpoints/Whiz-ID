@@ -41,7 +41,7 @@ export function FramelessBar() {
           {businessName || 'WhizPoint ID'}
         </span>
         <span className="text-[10px] bg-blue-100 text-blue-700 font-medium px-1.5 py-0.2 rounded-full border border-blue-200/60 shrink-0">
-          v1.4.6
+          v1.4.7
         </span>
         <span className="text-slate-300 mx-0.5">—</span>
         <span

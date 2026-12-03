@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react';
 import { FramelessBar } from './components/layout/FramelessBar';
 import { AppLayout } from './components/layout/AppLayout';
 import { SetupWizardModal } from './components/modals/SetupWizardModal';
+import { LicenseGate } from './components/LicenseGate';
 import { useBrandingStore } from './store/useBrandingStore';
 import { useDesignStore } from './store/useDesignStore';
+import { useLicenseStore } from './store/useLicenseStore';
 import { hydrateCustomSymbolsFromDisk } from './services/symbolLibrary';
 import { saveDesignInteractive } from './services/fileActions';
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Loader2, RotateCcw } from 'lucide-react';
 
 export type Viewport = 'studio' | 'data' | 'spooler' | 'settings';
 
@@ -19,6 +21,89 @@ function App() {
   const setShowSetupWizard = useBrandingStore((s) => s.setShowSetupWizard);
   const setupCompleted = useBrandingStore((s) => s.setupCompleted);
   const loadFromDisk = useBrandingStore((s) => s.loadFromDisk);
+
+  const licenseStatus = useLicenseStore((s) => s.status);
+  const licenseChecking = useLicenseStore((s) => s.checking);
+  const setLicenseStatus = useLicenseStore((s) => s.setStatus);
+  const setLicenseChecking = useLicenseStore((s) => s.setChecking);
+
+  // Verify the license on launch. An active local lease lets the app open
+  // immediately while the signed lease is refreshed online in the background.
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.licenseGetStatus) {
+      // Browser preview builds have no licensing bridge.
+      setLicenseChecking(false);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const local = await api.licenseGetStatus!();
+        if (cancelled) return;
+
+        if (local.status === 'active') {
+          setLicenseStatus(local);
+          void api
+            .licenseRefresh?.()
+            .then((next) => {
+              if (!cancelled && next) setLicenseStatus(next);
+            })
+            .catch(() => {});
+        } else {
+          const next = (await api.licenseRefresh?.().catch(() => local)) || local;
+          if (!cancelled) setLicenseStatus(next);
+        }
+      } catch {
+        if (!cancelled) {
+          setLicenseStatus({
+            status: 'blocked',
+            reason: 'LICENSE_CHECK_FAILED',
+            message:
+              'The local license could not be checked. Restart the app, or reconnect and try again.',
+            machineId: '',
+            machineName: '',
+            online: false,
+            canRetry: true,
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setLicenseStatus, setLicenseChecking]);
+
+  // Revalidate periodically and when the window regains focus, so a revoked
+  // seat is picked up without waiting for a restart.
+  useEffect(() => {
+    if (licenseStatus?.status !== 'active') return;
+    const api = window.electronAPI;
+    if (!api?.licenseRefresh) return;
+
+    const run = () => {
+      const state = useLicenseStore.getState();
+      if (Date.now() - (state.lastCheckedAt || 0) < 15 * 60 * 1000) return;
+      void api
+        .licenseRefresh!()
+        .then((next) => {
+          if (next) {
+            state.setStatus(next);
+            state.markChecked();
+          }
+        })
+        .catch(() => {});
+    };
+
+    const timer = window.setInterval(run, 4 * 60 * 60 * 1000);
+    window.addEventListener('focus', run);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', run);
+    };
+  }, [licenseStatus?.status]);
 
   useEffect(() => {
     void loadFromDisk();
@@ -65,6 +150,34 @@ function App() {
     setShowClosePrompt(false);
     window.electronAPI?.windowForceClose?.();
   };
+
+  // Checking the local license lease before the workspace is shown.
+  if (licenseChecking) {
+    return (
+      <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 antialiased font-sans select-none">
+        <FramelessBar />
+        <div className="flex-1 flex flex-col items-center justify-center gap-3">
+          <Loader2 size={26} className="animate-spin text-blue-400" />
+          <p className="text-xs font-medium text-slate-400">
+            Checking your WhizPoint ID license…
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // A blocked, expired or missing license locks the workspace.
+  if (licenseStatus && licenseStatus.status !== 'active') {
+    return (
+      <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 antialiased font-sans select-none">
+        <FramelessBar />
+        <LicenseGate
+          status={licenseStatus}
+          onStatusChange={setLicenseStatus}
+        />
+      </div>
+    );
+  }
 
   // Dedicated Full-Window Installation & Provisioning Wizard on Initial Install / Setup
   if (showSetupWizard && !setupCompleted) {

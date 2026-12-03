@@ -39,9 +39,11 @@ import {
   Sparkles,
   Archive,
   Clock,
+  KeyRound,
 } from 'lucide-react';
+import { LicensePanel } from '@/components/views/LicensePanel';
 
-type SettingsTab = 'branding' | 'data' | 'hardware' | 'storage';
+type SettingsTab = 'branding' | 'data' | 'hardware' | 'storage' | 'license';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -327,6 +329,17 @@ export function Settings() {
             }`}
           >
             <HardDrive size={15} /> Storage & Cache
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('license')}
+            className={`w-full text-left px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors ${
+              activeTab === 'license'
+                ? 'bg-blue-50 text-blue-600 border border-blue-100 shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 font-medium'
+            }`}
+          >
+            <KeyRound size={15} /> License &amp; Activation
           </button>
         </div>
       </div>
@@ -1056,6 +1069,8 @@ export function Settings() {
             )}
           </div>
         )}
+
+        {activeTab === 'license' && <LicensePanel />}
       </div>
 
       {/* Factory Reset Confirmation Modal */}

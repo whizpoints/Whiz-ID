@@ -35,6 +35,13 @@ import {
   type RecentFileEntry,
   type PrintAuditEntry,
 } from './storageManager.js';
+import {
+  activateWithKey,
+  deactivateCurrentPc,
+  getLicenseMachineInfo,
+  getLicenseStatus,
+  refreshLicense,
+} from './licenseManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -656,8 +663,26 @@ function registerIpcHandlers() {
   ipcMain.handle('branding:get', async () => {
     return readBrandingConfig();
   });
+  // Licensing / seat activation
+  ipcMain.handle('license:getStatus', async () => {
+    return getLicenseStatus();
+  });
 
-  ipcMain.handle('branding:save', async (_event, updates: Partial<BrandingConfig>) => {
+  ipcMain.handle('license:refresh', async () => {
+    return refreshLicense();
+  });
+
+  ipcMain.handle('license:activate', async (_event, key: string) => {
+    return activateWithKey(String(key || ''));
+  });
+
+  ipcMain.handle('license:deactivate', async () => {
+    return deactivateCurrentPc();
+  });
+
+  ipcMain.handle('license:getInfo', async () => {
+    return getLicenseMachineInfo();
+  });  ipcMain.handle('branding:save', async (_event, updates: Partial<BrandingConfig>) => {
     return saveBrandingConfig(updates);
   });
 

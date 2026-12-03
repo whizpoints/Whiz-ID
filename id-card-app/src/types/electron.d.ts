@@ -93,6 +93,33 @@ export interface PrintAuditEntry {
   watermarked?: boolean;
 }
 
+export type LicenseStatusKind = 'active' | 'unactivated' | 'expired' | 'blocked';
+
+export interface LicenseStatus {
+  status: LicenseStatusKind;
+  reason?: string;
+  message?: string;
+  licenseKey?: string;
+  plan?: string;
+  planName?: string;
+  seats?: number;
+  seatsUsed?: number;
+  machineId: string;
+  machineName: string;
+  activatedAt?: string;
+  expiresAt?: string;
+  offlineDaysRemaining?: number;
+  online: boolean;
+  canRetry: boolean;
+}
+
+export interface LicenseMachineInfo {
+  machineId: string;
+  machineName: string;
+  apiBase: string;
+  appVersion: string;
+}
+
 export interface ElectronAPI {
   windowMinimize: () => void;
   windowMaximize: () => void;
@@ -148,6 +175,13 @@ export interface ElectronAPI {
 
   brandingGet?: () => Promise<BrandingConfig>;
   brandingSave?: (updates: Partial<BrandingConfig>) => Promise<BrandingConfig>;
+
+  // License activation, seat management and offline lease
+  licenseGetStatus?: () => Promise<LicenseStatus>;
+  licenseRefresh?: () => Promise<LicenseStatus>;
+  licenseActivate?: (key: string) => Promise<LicenseStatus>;
+  licenseDeactivate?: () => Promise<LicenseStatus>;
+  licenseGetInfo?: () => Promise<LicenseMachineInfo>;
 
   setupGetState?: () => Promise<SetupState>;
   setupComplete?: (brandingUpdates?: Partial<BrandingConfig>) => Promise<SetupState>;
