@@ -14,10 +14,10 @@ import { pipeline } from "node:stream/promises";
 const BASE = (process.argv[2] || "http://localhost:3010").replace(/\/+$/, "");
 const INSTALLER =
   process.argv[3] ||
-  "C:/Users/whizpoint/Documents/codes/Whiz-ID/id-card-app/dist-app/WhizPoint-ID-Setup-1.4.6.exe";
-const EXPECTED_SIZE = 104_447_747;
+  "C:/Users/whizpoint/Documents/codes/Whiz-ID/id-card-app/dist-app/WhizPoint-ID-Setup-1.4.7.exe";
+const EXPECTED_SIZE = 104_459_777;
 const EXPECTED_SHA =
-  "38CC3E473F56E96E5C2B0AB69F8A62F8A8DE32E7BFB161E402BCED509A05EDBF";
+  "F8F15D0DCD47807AB234E7F4E0DA1F882A4C1D554FC3F799C0D0150EBA0F5076";
 
 const db = createClient({ url: process.env.TURSO_DATABASE_URL || "file:website.db" });
 const jar = new Map();
@@ -114,7 +114,7 @@ try {
   );
   check(
     "range response names the installer",
-    (first.headers.get("content-disposition") || "").includes("WhizPoint-ID-Setup-1.4.6.exe"),
+    (first.headers.get("content-disposition") || "").includes("WhizPoint-ID-Setup-1.4.7.exe"),
     String(first.headers.get("content-disposition"))
   );
   const disposable = first.headers.get("content-disposition") || "";
