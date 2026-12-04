@@ -132,7 +132,7 @@ const FAQ = [
   },
   {
     q: "What exactly is in the 99.62 MB installer?",
-    a: "WhizPoint-ID-Setup-1.4.7.exe is 104,459,837 bytes. It contains the Windows x64 desktop application, bundled starter templates, calibration targets and the offline vault bootstrap. The published SHA-256 checksum lets you verify the file before running it.",
+    a: "WhizPoint-ID-Setup-1.4.7.exe is 104,459,777 bytes. It contains the Windows x64 desktop application, bundled starter templates, calibration targets and the offline vault bootstrap. The published SHA-256 checksum lets you verify the file before running it.",
   },
   {
     q: "Can I install on more than one computer?",

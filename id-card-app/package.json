@@ -26,6 +26,14 @@
     "copyright": "© 2026 WhizPoint",
     "electronDist": "node_modules/electron/dist",
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "loadBrowserProcessSpecificV8Snapshot": false
+    },
     "compression": "maximum",
     "electronLanguages": [
       "en-US"

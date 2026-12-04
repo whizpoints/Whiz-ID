@@ -111,7 +111,7 @@ function ReleaseForm({ release }: { release?: ReleaseRow }) {
             name="file_size_bytes"
             type="number"
             min={1}
-            defaultValue={release?.file_size_bytes || 104459837}
+            defaultValue={release?.file_size_bytes || 104459777}
             required
             className="field-mono"
           />
