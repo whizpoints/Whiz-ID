@@ -99,11 +99,12 @@ export interface LicenseStatus {
   status: LicenseStatusKind;
   reason?: string;
   message?: string;
-  licenseKey?: string;
+  licenseKeyMasked?: string;
   plan?: string;
   planName?: string;
   seats?: number;
   seatsUsed?: number;
+  accountEmailMasked?: string;
   machineId: string;
   machineName: string;
   activatedAt?: string;

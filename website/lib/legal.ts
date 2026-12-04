@@ -857,7 +857,7 @@ if (order.status === 'COMPLETED') return 200`,
             code: `Get-FileHash .\\WhizPoint-ID-Setup-1.4.7.exe -Algorithm SHA256
 
 # Expected for v1.4.7:
-# D9430BC1AA4780C57A7D3237495DA7B070E87D1F4EEB57EF75DB6F481281EE87`,
+# 7CAFBFA912E8EAAF99968FB3031A9CF386950F41A8380A8F63C50509933B6994`,
           },
           {
             type: "p",

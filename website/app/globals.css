@@ -273,3 +273,38 @@ a {
     text-decoration: none;
   }
 }
+
+@keyframes wp-dialog-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes wp-dialog-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.wp-dialog-overlay {
+  animation: wp-dialog-overlay-in 0.16s ease-out;
+}
+
+.wp-dialog-card {
+  animation: wp-dialog-card-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-dialog-overlay,
+  .wp-dialog-card {
+    animation: none;
+  }
+}

@@ -611,16 +611,26 @@ function registerIpcHandlers() {
   });
 
   // Persistent C:\ProgramData\whizid Storage, Branding, Recent Files, Setup & Backup IPC
+  const RESERVED_STORES = new Set(['license']);
+  const assertStoreAllowed = (storeName: string) => {
+    if (RESERVED_STORES.has(String(storeName || '').trim().toLowerCase())) {
+      throw new Error('This store is managed by the license service.');
+    }
+  };
+
   ipcMain.handle('storage:readJson', async (_event, storeName: string) => {
+    assertStoreAllowed(storeName);
     return readStoreJson(storeName);
   });
 
   ipcMain.handle('storage:writeJson', async (_event, storeName: string, value: string) => {
+    assertStoreAllowed(storeName);
     await writeStoreJson(storeName, value);
     return true;
   });
 
   ipcMain.handle('storage:removeJson', async (_event, storeName: string) => {
+    assertStoreAllowed(storeName);
     await removeStoreJson(storeName);
     return true;
   });

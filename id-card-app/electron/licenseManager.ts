@@ -2,9 +2,15 @@ import * as crypto from 'crypto';
 import * as os from 'os';
 import * as fs from 'fs';
 import { execFileSync } from 'child_process';
-import { app } from 'electron';
+import { app, safeStorage } from 'electron';
 import { LICENSE_PUBLIC_KEY_PEM } from './licensePublicKey.js';
-import { readStoreJson, writeStoreJson, removeStoreJson } from './storageManager.js';
+import {
+  readStoreBinary,
+  writeStoreBinary,
+  removeStoreBinary,
+  readStoreJson,
+  removeStoreJson,
+} from './storageManager.js';
 
 /**
  * Licensing for the desktop suite.
@@ -30,11 +36,13 @@ export interface LicenseStatus {
   status: LicenseStatusKind;
   reason?: string;
   message?: string;
-  licenseKey?: string;
+  /** Masked for display; the full key never leaves the main process. */
+  licenseKeyMasked?: string;
   plan?: string;
   planName?: string;
   seats?: number;
   seatsUsed?: number;
+  accountEmailMasked?: string;
   machineId: string;
   machineName: string;
   activatedAt?: string;
@@ -66,6 +74,7 @@ interface StoredLicenseState {
   planName?: string;
   seats?: number;
   seatsUsed?: number;
+  accountEmailMasked?: string;
   activatedAt: string;
   lastSeenAt: string;
   blockedReason?: string | null;
@@ -87,6 +96,9 @@ interface ServerGrant {
     seatsUsed: number;
     seatsTotal: number;
   };
+  account?: {
+    emailMasked?: string;
+  };
   lease: string;
   issuedAt: string;
   expiresAt: string;
@@ -94,20 +106,35 @@ interface ServerGrant {
 
 const STORE_NAME = 'license';
 const STATE_VERSION = 1;
+const STATE_MAGIC = Buffer.from('WPL2', 'ascii');
+const LEGACY_STATE_MAGIC = Buffer.from('WPL1', 'ascii');
+const STATE_FORMAT_VERSION = 1;
+const METHOD_MACHINE = 0;
+const METHOD_SAFE_STORAGE = 1;
+const SALT_BYTES = 16;
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const SEALED_HEADER_BYTES = STATE_MAGIC.length + 2;
+const MACHINE_BODY_HEADER = SALT_BYTES + IV_BYTES + TAG_BYTES;
 const CLOCK_TOLERANCE_MS = 6 * 60 * 60 * 1000;
 const LAST_SEEN_WRITE_MS = 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
+const DEFAULT_LICENSE_API = 'https://api.whizpoint.app';
+
 /**
- * Base URL of the licensing site. Override with WHIZPOINT_LICENSE_API for
- * staging or local development (for example http://localhost:3000).
+ * A packaged installer always talks to the production licensing host. The
+ * environment override exists for local development only, so a distributed
+ * build cannot be redirected to a different server or a dev bypass.
  */
 export const LICENSE_API_BASE = (
-  process.env.WHIZPOINT_LICENSE_API || 'https://api.whizpoint.app'
+  !app.isPackaged && process.env.WHIZPOINT_LICENSE_API
+    ? process.env.WHIZPOINT_LICENSE_API
+    : DEFAULT_LICENSE_API
 ).replace(/\/+$/, '');
 
 export const LICENSE_DEV_BYPASS =
-  process.env.WHIZPOINT_LICENSE_DEV_BYPASS === '1';
+  !app.isPackaged && process.env.WHIZPOINT_LICENSE_DEV_BYPASS === '1';
 
 let cachedMachineId: string | null = null;
 
@@ -158,26 +185,214 @@ export function getMachineName(): string {
   return os.hostname() || 'Windows PC';
 }
 
-async function readState(): Promise<StoredLicenseState | null> {
+function stateKey(salt: Buffer): Buffer {
+  return crypto.scryptSync(
+    `whizpoint-id|${getMachineId()}|${os.platform()}|${os.arch()}|license-v1`,
+    salt,
+    32
+  );
+}
+
+function isValidStoredState(value: unknown): value is StoredLicenseState {
+  const candidate = value as StoredLicenseState | null;
+  return Boolean(
+    candidate &&
+      candidate.version === STATE_VERSION &&
+      typeof candidate.key === 'string' &&
+      typeof candidate.machineId === 'string' &&
+      typeof candidate.lease === 'string'
+  );
+}
+
+function safeStorageReady(): boolean {
   try {
-    const raw = await readStoreJson(STORE_NAME);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredLicenseState;
-    if (!parsed || parsed.version !== STATE_VERSION || !parsed.lease || !parsed.key) {
-      return null;
-    }
-    return parsed;
+    return safeStorage.isEncryptionAvailable();
+  } catch {
+    return false;
+  }
+}
+
+function sealForMachine(plaintext: Buffer): Buffer {
+  const salt = crypto.randomBytes(SALT_BYTES);
+  const iv = crypto.randomBytes(IV_BYTES);
+  const cipher = crypto.createCipheriv('aes-256-gcm', stateKey(salt), iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return Buffer.concat([salt, iv, cipher.getAuthTag(), ciphertext]);
+}
+
+function openForMachine(body: Buffer): Buffer {
+  if (body.length <= MACHINE_BODY_HEADER) {
+    throw new Error('License body is truncated.');
+  }
+  const saltStart = 0;
+  const ivStart = saltStart + SALT_BYTES;
+  const tagStart = ivStart + IV_BYTES;
+  const cipherStart = tagStart + TAG_BYTES;
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    stateKey(body.subarray(saltStart, ivStart)),
+    body.subarray(ivStart, tagStart)
+  );
+  decipher.setAuthTag(body.subarray(tagStart, cipherStart));
+  return Buffer.concat([
+    decipher.update(body.subarray(cipherStart)),
+    decipher.final(),
+  ]);
+}
+
+/** Older WPL1 blobs used a header with a single format byte. */
+function openLegacyV1(blob: Buffer): Buffer {
+  const saltStart = LEGACY_STATE_MAGIC.length + 1;
+  const ivStart = saltStart + SALT_BYTES;
+  const tagStart = ivStart + IV_BYTES;
+  const cipherStart = tagStart + TAG_BYTES;
+  if (blob.length <= cipherStart) throw new Error('Legacy body is truncated.');
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    stateKey(blob.subarray(saltStart, ivStart)),
+    blob.subarray(ivStart, tagStart)
+  );
+  decipher.setAuthTag(blob.subarray(tagStart, cipherStart));
+  return Buffer.concat([
+    decipher.update(blob.subarray(cipherStart)),
+    decipher.final(),
+  ]);
+}
+
+function parseState(plaintext: Buffer): StoredLicenseState | null {
+  try {
+    const parsed = JSON.parse(plaintext.toString('utf8'));
+    return isValidStoredState(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * The state is sealed in a binary container, never JSON on disk.
+ *
+ *  - Preferred: the OS keystore (DPAPI / Keychain / libsecret) binds the blob
+ *    to this user and machine, so copying it elsewhere cannot be decrypted.
+ *  - Fallback: AES-256-GCM with a key derived from this PC's machine ID. The
+ *    container is authenticated, so editing the machine ID, lease, clock
+ *    marker or revocation flag invalidates it and the app fails closed.
+ */
 async function writeState(state: StoredLicenseState): Promise<void> {
-  await writeStoreJson(STORE_NAME, JSON.stringify(state, null, 2));
+  const plaintext = Buffer.from(JSON.stringify(state), 'utf8');
+  let method = METHOD_MACHINE;
+  let body: Buffer;
+
+  if (safeStorageReady()) {
+    try {
+      body = safeStorage.encryptString(plaintext.toString('utf8'));
+      method = METHOD_SAFE_STORAGE;
+    } catch {
+      body = sealForMachine(plaintext);
+    }
+  } else {
+    body = sealForMachine(plaintext);
+  }
+
+  const blob = Buffer.concat([
+    STATE_MAGIC,
+    Buffer.from([STATE_FORMAT_VERSION, method]),
+    body,
+  ]);
+  await writeStoreBinary(STORE_NAME, blob);
+}
+
+async function loadState(): Promise<{
+  state: StoredLicenseState | null;
+  tampered: boolean;
+}> {
+  let blob: Buffer | null = null;
+  try {
+    blob = await readStoreBinary(STORE_NAME);
+  } catch {
+    blob = null;
+  }
+
+  if (!blob) {
+    // One-time migration from the old plaintext JSON store.
+    let legacy: string | null = null;
+    try {
+      legacy = await readStoreJson(STORE_NAME);
+    } catch {
+      legacy = null;
+    }
+    if (!legacy) return { state: null, tampered: false };
+
+    try {
+      const parsed = JSON.parse(legacy);
+      if (isValidStoredState(parsed)) {
+        await writeState(parsed);
+        await removeStoreJson(STORE_NAME).catch(() => {});
+        return { state: parsed, tampered: false };
+      }
+    } catch {
+      // fall through to the tamper branch
+    }
+    await removeStoreJson(STORE_NAME).catch(() => {});
+    return { state: null, tampered: true };
+  }
+
+  // Migrate the short-lived WPL1 container if it is still on disk.
+  if (blob.subarray(0, LEGACY_STATE_MAGIC.length).equals(LEGACY_STATE_MAGIC)) {
+    try {
+      const state = parseState(openLegacyV1(blob));
+      if (!state) return { state: null, tampered: true };
+      await writeState(state).catch(() => {});
+      return { state, tampered: false };
+    } catch {
+      return { state: null, tampered: true };
+    }
+  }
+
+  if (
+    blob.length <= SEALED_HEADER_BYTES ||
+    !blob.subarray(0, STATE_MAGIC.length).equals(STATE_MAGIC) ||
+    blob[STATE_MAGIC.length] !== STATE_FORMAT_VERSION
+  ) {
+    return { state: null, tampered: true };
+  }
+
+  const method = blob[STATE_MAGIC.length + 1];
+  const body = blob.subarray(SEALED_HEADER_BYTES);
+
+  try {
+    let plaintext: Buffer;
+    if (method === METHOD_SAFE_STORAGE) {
+      if (!safeStorageReady()) return { state: null, tampered: true };
+      plaintext = Buffer.from(safeStorage.decryptString(body), 'utf8');
+    } else if (method === METHOD_MACHINE) {
+      plaintext = openForMachine(body);
+    } else {
+      return { state: null, tampered: true };
+    }
+
+    const state = parseState(plaintext);
+    if (!state) return { state: null, tampered: true };
+    return { state, tampered: false };
+  } catch {
+    return { state: null, tampered: true };
+  }
+}
+
+async function readState(): Promise<StoredLicenseState | null> {
+  return (await loadState()).state;
 }
 
 async function clearState(): Promise<void> {
-  await removeStoreJson(STORE_NAME);
+  await removeStoreBinary(STORE_NAME).catch(() => {});
+  await removeStoreJson(STORE_NAME).catch(() => {});
+}
+
+/** Display helper: the full key stays inside the main process. */
+export function maskLicenseKey(key: string): string {
+  const match = /^WID-([A-F0-9]{4})-([A-F0-9]{4})-([A-F0-9]{4})-([A-F0-9]{4})$/.exec(
+    String(key || '').trim().toUpperCase()
+  );
+  return match ? `WID-••••-••••-••••-${match[4]}` : 'WID-••••-••••-••••-••••';
 }
 
 function decodeLease(lease: string): LeasePayload | null {
@@ -219,11 +434,12 @@ function stateToActiveStatus(
   const remainingMs = payload.exp * 1000 - Date.now();
   return baseStatus({
     status: 'active',
-    licenseKey: state.key,
+    licenseKeyMasked: maskLicenseKey(state.key),
     plan: state.plan || payload.plan,
     planName: state.planName,
     seats: state.seats || payload.seats,
     seatsUsed: state.seatsUsed,
+    accountEmailMasked: state.accountEmailMasked,
     activatedAt: state.activatedAt,
     expiresAt: new Date(payload.exp * 1000).toISOString(),
     offlineDaysRemaining: Math.max(0, Math.ceil(remainingMs / 86_400_000)),
@@ -246,7 +462,16 @@ async function evaluateLocalState(): Promise<LicenseStatus> {
     });
   }
 
-  const state = await readState();
+  const { state, tampered } = await loadState();
+  if (tampered) {
+    return baseStatus({
+      status: 'blocked',
+      reason: 'STORAGE_TAMPERED',
+      message:
+        'The local license store could not be verified. Connect to the internet and re-enter your license key to restore this PC.',
+      canRetry: true,
+    });
+  }
   if (!state) return baseStatus();
 
   if (state.machineId !== getMachineId()) {
@@ -267,7 +492,8 @@ async function evaluateLocalState(): Promise<LicenseStatus> {
       reason: 'CLOCK_ROLLBACK',
       message:
         'The system clock has moved backwards. Connect to the internet and restart the app to revalidate the license.',
-      licenseKey: state.key,
+      licenseKeyMasked: maskLicenseKey(state.key),
+      accountEmailMasked: state.accountEmailMasked,
       canRetry: true,
     });
   }
@@ -279,7 +505,8 @@ async function evaluateLocalState(): Promise<LicenseStatus> {
       reason: 'INVALID_LEASE',
       message:
         'The local license file is damaged. Connect to the internet and revalidate, or re-enter your key.',
-      licenseKey: state.key,
+      licenseKeyMasked: maskLicenseKey(state.key),
+      accountEmailMasked: state.accountEmailMasked,
       canRetry: true,
     });
   }
@@ -296,7 +523,8 @@ async function evaluateLocalState(): Promise<LicenseStatus> {
             : state.blockedReason === 'NOT_ACTIVATED'
               ? 'This PC is no longer activated for the license. Re-enter your key to activate it again.'
               : 'This license is no longer valid for this PC. Connect to the internet to revalidate.',
-      licenseKey: state.key,
+      licenseKeyMasked: maskLicenseKey(state.key),
+      accountEmailMasked: state.accountEmailMasked,
       plan: state.plan,
       planName: state.planName,
       seats: state.seats,
@@ -310,7 +538,8 @@ async function evaluateLocalState(): Promise<LicenseStatus> {
       reason: 'LEASE_EXPIRED',
       message:
         'The offline license window has expired. Connect to the internet and reopen the app to renew it.',
-      licenseKey: state.key,
+      licenseKeyMasked: maskLicenseKey(state.key),
+      accountEmailMasked: state.accountEmailMasked,
       plan: state.plan,
       planName: state.planName,
       seats: state.seats,
@@ -384,6 +613,8 @@ async function applyGrant(grant: ServerGrant): Promise<LicenseStatus> {
     planName: grant.license.planName,
     seats: grant.license.seats,
     seatsUsed: grant.activation.seatsUsed,
+    accountEmailMasked:
+      grant.account?.emailMasked || previous?.accountEmailMasked,
     activatedAt:
       previous && previous.key === grant.license.key
         ? previous.activatedAt
@@ -408,7 +639,6 @@ function rejectionStatus(
     message:
       (typeof data?.error === 'string' && data.error) ||
       fallback,
-    licenseKey: typeof data?.license_key === 'string' ? data.license_key : undefined,
     canRetry: true,
   });
 }
@@ -474,7 +704,16 @@ export async function activateWithKey(rawKey: string): Promise<LicenseStatus> {
 export async function refreshLicense(): Promise<LicenseStatus> {
   if (LICENSE_DEV_BYPASS) return evaluateLocalState();
 
-  const state = await readState();
+  const { state, tampered } = await loadState();
+  if (tampered) {
+    return baseStatus({
+      status: 'blocked',
+      reason: 'STORAGE_TAMPERED',
+      message:
+        'The local license store could not be verified. Connect to the internet and re-enter your license key to restore this PC.',
+      canRetry: true,
+    });
+  }
   if (!state) return baseStatus();
 
   let result;
@@ -517,7 +756,11 @@ export async function getLicenseStatus(): Promise<LicenseStatus> {
 }
 
 export async function deactivateCurrentPc(): Promise<LicenseStatus> {
-  const state = await readState();
+  const { state, tampered } = await loadState();
+  if (tampered) {
+    await clearState();
+    return baseStatus();
+  }
   if (!state) return baseStatus();
 
   let result;
@@ -532,7 +775,8 @@ export async function deactivateCurrentPc(): Promise<LicenseStatus> {
       reason: 'NETWORK',
       message:
         'Could not reach the licensing server. Connect to the internet to release this seat.',
-      licenseKey: state.key,
+      licenseKeyMasked: maskLicenseKey(state.key),
+      accountEmailMasked: state.accountEmailMasked,
       plan: state.plan,
       planName: state.planName,
       seats: state.seats,
@@ -547,7 +791,8 @@ export async function deactivateCurrentPc(): Promise<LicenseStatus> {
       message:
         (typeof result.data?.error === 'string' && result.data.error) ||
         'Could not release this seat. Try again shortly.',
-      licenseKey: state.key,
+      licenseKeyMasked: maskLicenseKey(state.key),
+      accountEmailMasked: state.accountEmailMasked,
       plan: state.plan,
       planName: state.planName,
       seats: state.seats,

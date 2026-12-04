@@ -168,8 +168,8 @@ are needed.
 ## 11. Fact sheet (v1.4.7)
 
 - Card: CR80 / ISO/IEC 7810 ID-1, 86 Ã— 54 mm production, 600 DPI â†’ 2031 Ã— 1276 px
-- Installer: `WhizPoint-ID-Setup-1.4.7.exe`, 104,456,014 bytes (99.62 MB)
-- SHA-256: `D9430BC1AA4780C57A7D3237495DA7B070E87D1F4EEB57EF75DB6F481281EE87`
+- Installer: `WhizPoint-ID-Setup-1.4.7.exe`, 104,459,837 bytes (99.62 MB)
+- SHA-256: `7CAFBFA912E8EAAF99968FB3031A9CF386950F41A8380A8F63C50509933B6994`
 - Vault: `C:\ProgramData\whizid` (fallback `%LOCALAPPDATA%\whizid`)
 - Formats: `.wid`, `.whizbatch`, `.whizcal`, `.whizbackup`
 - Printers: Epson L805, L8050, L1800 A4 PVC trays

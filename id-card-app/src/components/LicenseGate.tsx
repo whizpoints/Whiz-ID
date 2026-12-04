@@ -66,6 +66,7 @@ export function LicenseGate({
     try {
       const next = await api.licenseActivate(key);
       if (next.status === 'active') {
+        setKey('');
         onStatusChange(next);
       } else {
         setError(next.message || 'Could not activate this key.');
@@ -157,19 +158,37 @@ export function LicenseGate({
             </div>
           )}
 
-          {status.licenseKey && (
+          {(status.licenseKeyMasked || status.accountEmailMasked) && (
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-3">
-              <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-slate-500">
-                Licensed key
-              </p>
-              <p className="mt-0.5 font-mono text-[13px] font-semibold text-slate-200">
-                {status.licenseKey}
-              </p>
+              {status.accountEmailMasked && (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-slate-500">
+                    Linked account
+                  </span>
+                  <span className="truncate text-[12px] font-semibold text-slate-200">
+                    {status.accountEmailMasked}
+                  </span>
+                </div>
+              )}
+              {status.licenseKeyMasked && (
+                <div className="mt-1.5 flex items-center justify-between gap-3">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-slate-500">
+                    License key
+                  </span>
+                  <span className="font-mono text-[12px] font-semibold tracking-wide text-slate-200">
+                    {status.licenseKeyMasked}
+                  </span>
+                </div>
+              )}
               {status.planName && (
-                <p className="mt-0.5 text-[11px] text-slate-400">
+                <p className="mt-2 border-t border-slate-800/80 pt-2 text-[11px] text-slate-400">
                   {status.planName}
                   {typeof status.seats === 'number'
-                    ? ` · ${status.seats >= 999 ? 'site license' : `${status.seats} seat${status.seats === 1 ? '' : 's'}`}`
+                    ? ` · ${
+                        status.seats >= 999
+                          ? 'site license'
+                          : `${status.seats} seat${status.seats === 1 ? '' : 's'}`
+                      }`
                     : ''}
                 </p>
               )}
@@ -198,7 +217,8 @@ export function LicenseGate({
               />
               <p className="text-[11px] leading-5 text-slate-400">
                 Your key is on the receipt email from your purchase. Activation
-                binds this PC to one seat of the license.
+                binds this PC to one seat; the key is then sealed to this machine
+                and never shown in full again.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button

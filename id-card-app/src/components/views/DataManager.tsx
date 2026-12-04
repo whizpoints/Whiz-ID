@@ -20,6 +20,7 @@ import { SinglePreviewModal } from '@/components/modals/SinglePreviewModal';
 import { EditRecordModal } from '@/components/modals/EditRecordModal';
 import { CropReviewModal } from '@/components/modals/CropReviewModal';
 import { ShareBatchModal } from '@/components/modals/ShareBatchModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import {
   UploadCloud,
   Folder,
@@ -1718,38 +1719,38 @@ export function DataManager() {
         </div>
       )}
 
-      {/* Delete Batch Confirmation Modal */}
-      {batchToDelete && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 w-full max-w-sm shadow-2xl">
-            <div className="flex items-center gap-2 text-rose-600 mb-2">
-              <AlertTriangle size={20} />
-              <h3 className="text-base font-bold text-slate-900">Delete Production Batch</h3>
-            </div>
-            <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-              Are you sure you want to delete <strong className="text-slate-900">"{batchToDelete.name}"</strong>? This will permanently delete <strong>{batchToDelete.count} student records</strong> and their photos from IndexedDB storage.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setBatchToDelete(null)}
-                className="px-3.5 py-1.5 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  deleteBatch(batchToDelete.id);
-                  showNotification(`Batch "${batchToDelete.name}" deleted`);
-                  setBatchToDelete(null);
-                }}
-                className="px-4 py-1.5 rounded-lg text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold transition-colors shadow-xs"
-              >
-                Delete Permanently
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Delete Batch Confirmation */}
+      <ConfirmDialog
+        open={batchToDelete !== null}
+        title="Delete this production batch?"
+        description={
+          batchToDelete ? (
+            <>
+              <span className="font-semibold text-slate-900">
+                &ldquo;{batchToDelete.name}&rdquo;
+              </span>{" "}
+              will be removed with{" "}
+              <span className="font-semibold text-slate-900">
+                {batchToDelete.count} student record
+                {batchToDelete.count === 1 ? "" : "s"}
+              </span>{" "}
+              and their photos. This cannot be undone.
+            </>
+          ) : (
+            ""
+          )
+        }
+        confirmLabel="Delete permanently"
+        cancelLabel="Keep batch"
+        tone="danger"
+        onConfirm={() => {
+          if (!batchToDelete) return;
+          deleteBatch(batchToDelete.id);
+          showNotification(`Batch "${batchToDelete.name}" deleted`);
+          setBatchToDelete(null);
+        }}
+        onCancel={() => setBatchToDelete(null)}
+      />
 
       {/* Offline Auto-Crop QA Grid Modal */}
       {showCropReview && (

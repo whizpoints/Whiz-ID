@@ -29,6 +29,28 @@ function plain(message: string, status: number): NextResponse {
 }
 
 /**
+ * Browsers get the styled unlock screen; download managers, curl and the
+ * verification scripts keep the explicit status codes and plain-text reasons.
+ */
+function wantsHtml(request: Request): boolean {
+  return (
+    request.method === "GET" &&
+    (request.headers.get("accept") || "").toLowerCase().includes("text/html")
+  );
+}
+
+function redirectToUnlock(tokenValue: string): NextResponse {
+  return new NextResponse(null, {
+    status: 307,
+    headers: {
+      Location: `/unlock?token=${encodeURIComponent(tokenValue)}`,
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow",
+    },
+  });
+}
+
+/**
  * Releases may live behind a private object-store URL or, when self-hosting, on
  * local disk. A local path never reaches the browser either — it only tells the
  * server where to stream bytes from.
@@ -145,17 +167,20 @@ export async function GET(
   const tokenValue = params.token;
 
   if (!tokenValue || !isDownloadTokenFormat(tokenValue)) {
+    if (wantsHtml(request)) return redirectToUnlock(tokenValue || "");
     return plain("This download link is not valid.", 404);
   }
 
   const token = await findDownloadToken(tokenValue);
   if (!token) {
+    if (wantsHtml(request)) return redirectToUnlock(tokenValue);
     return plain("This download link is not valid or has been removed.", 404);
   }
 
   if (await strictAccountLockEnabled()) {
     const user = await getSessionUser();
     if (!user || user.id !== token.user_id) {
+      if (wantsHtml(request)) return redirectToUnlock(tokenValue);
       return plain(
         "This link is locked to its account. Sign in with the purchasing account and open Licenses & downloads.",
         403
@@ -165,6 +190,7 @@ export async function GET(
 
   const state = tokenState(token);
   if (!state.valid) {
+    if (wantsHtml(request)) return redirectToUnlock(tokenValue);
     if (state.reason === "revoked") {
       return plain(
         "This download link has been revoked. Open your account to issue a new link.",
@@ -208,6 +234,7 @@ export async function GET(
       userAgent: request.headers.get("user-agent"),
     });
     if (!consumed) {
+      if (wantsHtml(request)) return redirectToUnlock(tokenValue);
       return plain(
         "The download cap or expiry for this link was just reached. Open your account to issue a new link.",
         410

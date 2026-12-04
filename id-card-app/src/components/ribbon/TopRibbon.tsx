@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@radix-ui/react-tabs';
-import {
-  Save,
+import { Save,
   FolderOpen,
   FilePlus,
   Download,
@@ -65,6 +64,7 @@ import {
 } from '@/services/fileActions';
 import { renderCardToCanvas, downloadCanvasAsPng } from '@/services/cardRenderer';
 import { SymbolLibraryModal } from '../modals/SymbolLibraryModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 
 export function TopRibbon() {
   const {
@@ -1163,31 +1163,20 @@ export function TopRibbon() {
       />
 
       {/* Confirm Action Modal */}
-      {confirmAction && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 w-full max-w-sm shadow-2xl">
-            <h3 className="text-base font-bold text-slate-900 mb-1">{confirmAction.title}</h3>
-            <p className="text-xs text-slate-500 mb-5">{confirmAction.message}</p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setConfirmAction(null)}
-                className="px-4 py-2 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  confirmAction.onConfirm();
-                  setConfirmAction(null);
-                }}
-                className="px-4 py-2 rounded-lg text-xs bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-sm"
-              >
-                Confirm
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={confirmAction?.title || ''}
+        description={confirmAction?.message || ''}
+        confirmLabel="Continue"
+        cancelLabel="Cancel"
+        tone="danger"
+        onConfirm={() => {
+          const action = confirmAction;
+          setConfirmAction(null);
+          action?.onConfirm();
+        }}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 }

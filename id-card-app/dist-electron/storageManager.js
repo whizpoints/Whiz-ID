@@ -138,6 +138,44 @@ export async function removeStoreJson(storeName) {
         // ignore
     }
 }
+function storeBinaryPath(storeName) {
+    const { rootPath } = resolveStorageRoot();
+    return path.join(rootPath, 'database', `${sanitizeKey(storeName)}.bin`);
+}
+export async function readStoreBinary(storeName) {
+    const filePath = storeBinaryPath(storeName);
+    try {
+        if (!fs.existsSync(filePath))
+            return null;
+        return await fs.promises.readFile(filePath);
+    }
+    catch {
+        return null;
+    }
+}
+export async function writeStoreBinary(storeName, value) {
+    await atomicWriteBuffer(storeBinaryPath(storeName), value);
+}
+export async function removeStoreBinary(storeName) {
+    const filePath = storeBinaryPath(storeName);
+    try {
+        if (fs.existsSync(filePath)) {
+            await fs.promises.unlink(filePath);
+        }
+    }
+    catch {
+        // ignore
+    }
+}
+/**
+ * The license blob is sealed to this machine and must never travel inside a
+ * user backup — a restored backup would otherwise carry the key and lease to
+ * another PC (or leak them in a shared archive).
+ */
+function isLicenseStorePath(relPath) {
+    const normalized = relPath.replace(/\\/g, '/').toLowerCase();
+    return /^database\/license\.(json|bin)$/.test(normalized);
+}
 function parseDataUrl(dataUrl) {
     const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
     if (!m)
@@ -530,7 +568,9 @@ export async function exportFullBackupZip(destPath) {
             if (st.isDirectory()) {
                 walk(full, rel);
             }
-            else if (st.isFile() && !item.endsWith('.tmp')) {
+            else if (st.isFile() &&
+                !item.endsWith('.tmp') &&
+                !isLicenseStorePath(rel)) {
                 entries[rel] = new Uint8Array(fs.readFileSync(full));
             }
         }
@@ -550,6 +590,8 @@ export async function importFullBackupZip(srcPath) {
     for (const [relPath, bytes] of Object.entries(entries)) {
         const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
         if (!cleanRel || cleanRel.includes('..'))
+            continue;
+        if (isLicenseStorePath(cleanRel))
             continue;
         const target = path.resolve(rootPath, cleanRel);
         if (!target.toLowerCase().startsWith(path.resolve(rootPath).toLowerCase() + path.sep))

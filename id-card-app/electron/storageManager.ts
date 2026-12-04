@@ -218,6 +218,46 @@ export async function removeStoreJson(storeName: string): Promise<void> {
   }
 }
 
+function storeBinaryPath(storeName: string): string {
+  const { rootPath } = resolveStorageRoot();
+  return path.join(rootPath, 'database', `${sanitizeKey(storeName)}.bin`);
+}
+
+export async function readStoreBinary(storeName: string): Promise<Buffer | null> {
+  const filePath = storeBinaryPath(storeName);
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return await fs.promises.readFile(filePath);
+  } catch {
+    return null;
+  }
+}
+
+export async function writeStoreBinary(storeName: string, value: Buffer): Promise<void> {
+  await atomicWriteBuffer(storeBinaryPath(storeName), value);
+}
+
+export async function removeStoreBinary(storeName: string): Promise<void> {
+  const filePath = storeBinaryPath(storeName);
+  try {
+    if (fs.existsSync(filePath)) {
+      await fs.promises.unlink(filePath);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * The license blob is sealed to this machine and must never travel inside a
+ * user backup — a restored backup would otherwise carry the key and lease to
+ * another PC (or leak them in a shared archive).
+ */
+function isLicenseStorePath(relPath: string): boolean {
+  const normalized = relPath.replace(/\\/g, '/').toLowerCase();
+  return /^database\/license\.(json|bin)$/.test(normalized);
+}
+
 function parseDataUrl(dataUrl: string): { mime: string; ext: string; buffer: Buffer } | null {
   const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
   if (!m) return null;
@@ -633,7 +673,11 @@ export async function exportFullBackupZip(destPath: string): Promise<{ filesCoun
       const st = fs.statSync(full);
       if (st.isDirectory()) {
         walk(full, rel);
-      } else if (st.isFile() && !item.endsWith('.tmp')) {
+      } else if (
+        st.isFile() &&
+        !item.endsWith('.tmp') &&
+        !isLicenseStorePath(rel)
+      ) {
         entries[rel] = new Uint8Array(fs.readFileSync(full));
       }
     }
@@ -657,6 +701,7 @@ export async function importFullBackupZip(srcPath: string): Promise<{ filesResto
   for (const [relPath, bytes] of Object.entries(entries)) {
     const cleanRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
     if (!cleanRel || cleanRel.includes('..')) continue;
+    if (isLicenseStorePath(cleanRel)) continue;
     const target = path.resolve(rootPath, cleanRel);
     if (!target.toLowerCase().startsWith(path.resolve(rootPath).toLowerCase() + path.sep)) continue;
     await atomicWriteBuffer(target, Buffer.from(bytes));

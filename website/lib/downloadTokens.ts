@@ -142,15 +142,72 @@ export async function findDownloadToken(
     : null;
 }
 
+export type DownloadTokenStateReason =
+  | "ok"
+  | "revoked"
+  | "expired"
+  | "exhausted"
+  | "order_not_paid"
+  | "license_revoked";
+
+export interface DownloadFailureCopy {
+  title: string;
+  message: string;
+  tone: "revoked" | "license" | "unpaid" | "expired" | "exhausted" | "invalid";
+}
+
+const FAILURE_COPY: Record<
+  Exclude<DownloadTokenStateReason, "ok">,
+  DownloadFailureCopy
+> = {
+  revoked: {
+    title: "This download link was revoked",
+    message:
+      "A newer link may have replaced this one, or it was disabled by the seller. Open Licenses & downloads in your account to issue a fresh link.",
+    tone: "revoked",
+  },
+  license_revoked: {
+    title: "The license behind this link is inactive",
+    message:
+      "The license linked to this order was revoked. If you believe this is a mistake, contact id@whizpoint.app with your order number.",
+    tone: "license",
+  },
+  order_not_paid: {
+    title: "This order is not paid yet",
+    message:
+      "The installer unlocks as soon as payment is confirmed. Check your receipt email, or contact support if you have already paid.",
+    tone: "unpaid",
+  },
+  expired: {
+    title: "This download link has expired",
+    message:
+      "Download links expire for security. Open Licenses & downloads in your account to generate a new one in seconds.",
+    tone: "expired",
+  },
+  exhausted: {
+    title: "This link has used all its downloads",
+    message:
+      "The download cap for this link has been reached. Open Licenses & downloads in your account to issue a new link without paying again.",
+    tone: "exhausted",
+  },
+};
+
+export function downloadFailureCopy(
+  reason: Exclude<DownloadTokenStateReason, "ok">
+): DownloadFailureCopy {
+  return FAILURE_COPY[reason];
+}
+
+export const DOWNLOAD_INVALID_COPY: DownloadFailureCopy = {
+  title: "This download link is not valid",
+  message:
+    "The link may be incomplete, mistyped or no longer in our records. Open Licenses & downloads in your account to find the current link.",
+  tone: "invalid",
+};
+
 export function tokenState(token: VerifiedDownloadToken): {
   valid: boolean;
-  reason:
-    | "ok"
-    | "revoked"
-    | "expired"
-    | "exhausted"
-    | "order_not_paid"
-    | "license_revoked";
+  reason: DownloadTokenStateReason;
 } {
   if (token.is_revoked) return { valid: false, reason: "revoked" };
   if (!token.license_id || String(token.license_status).toUpperCase() !== "ACTIVE") {

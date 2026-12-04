@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { ensureMigrations, getDb } from "./db";
+import { maskEmail } from "./mask";
 
 export class LicenseError extends Error {
   status: number;
@@ -62,6 +63,9 @@ export interface LicenseGrant {
     machineId: string;
     seatsUsed: number;
     seatsTotal: number;
+  };
+  account: {
+    emailMasked: string;
   };
   lease: string;
   issuedAt: string;
@@ -243,6 +247,9 @@ function grant(
       machineId,
       seatsUsed,
       seatsTotal: Number(license.max_seats),
+    },
+    account: {
+      emailMasked: maskEmail(license.user_email),
     },
     lease: signed.lease,
     issuedAt: signed.issuedAt,

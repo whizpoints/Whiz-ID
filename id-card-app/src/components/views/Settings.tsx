@@ -16,6 +16,7 @@ import { clearAllAppStorage, getStorageDiagnostics } from '@/services/idbStorage
 import { getCustomSymbols } from '@/services/symbolLibrary';
 import { CalibrationWizardModal } from '@/components/modals/CalibrationWizardModal';
 import { CalibrationPreviewModal } from '@/components/modals/CalibrationPreviewModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import type { PrintAuditEntry } from '@/types/electron';
 import {
   Settings as SettingsIcon,
@@ -1073,38 +1074,20 @@ export function Settings() {
         {activeTab === 'license' && <LicensePanel />}
       </div>
 
-      {/* Factory Reset Confirmation Modal */}
-      {showFactoryResetModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 w-full max-w-md shadow-2xl">
-            <div className="flex items-center gap-2 text-rose-600 mb-2">
-              <AlertTriangle size={20} />
-              <h3 className="text-base font-bold text-slate-900">Confirm Factory Reset</h3>
-            </div>
-            <p className="text-xs text-slate-600 mb-5 leading-relaxed">
-              This will permanently wipe all IndexedDB batches, student photos, saved templates, custom symbols, and printer calibration profiles. This action cannot be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={isResetting}
-                onClick={() => setShowFactoryResetModal(false)}
-                className="px-4 py-2 rounded-lg text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isResetting}
-                onClick={handleConfirmFactoryReset}
-                className="px-4 py-2 rounded-lg text-xs bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-semibold shadow-sm"
-              >
-                {isResetting ? 'Wiping Data...' : 'Yes, Wipe Everything'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Factory Reset Confirmation */}
+      <ConfirmDialog
+        open={showFactoryResetModal}
+        title="Wipe this PC's workspace?"
+        description="This permanently removes all batches, student photos, saved templates, custom symbols and printer calibration profiles on this PC. This action cannot be undone."
+        confirmLabel={isResetting ? 'Wiping data…' : 'Wipe everything'}
+        cancelLabel="Keep my data"
+        tone="danger"
+        busy={isResetting}
+        onConfirm={() => void handleConfirmFactoryReset()}
+        onCancel={() => {
+          if (!isResetting) setShowFactoryResetModal(false);
+        }}
+      />
 
       {/* Calibration Wizard Modal */}
       {showWizardModal && activeProfile && (
